@@ -361,8 +361,10 @@ SUSPECT_TOKEN = re.compile(
     r"戳这里|戳链接|戳下方|戳图|速来|手慢|别错过|不见不散")
 
 
-def is_hot(title, category="", featured=False, external_heat=0):
-    """是否热点：热点保留多内容，非热点压成一句话。"""
+def is_hot(title, category="", featured=False, external_heat=0, hot_names=None):
+    """是否热点：热点保留多内容，非热点压成一句话。
+    2026-11-29 用户要求：热门/重要歌手不压成一句话，保留长篇。
+    hot_names 为热门歌手名集合，标题命中即视为热点。"""
     if featured:
         return True
     try:
@@ -372,7 +374,14 @@ def is_hot(title, category="", featured=False, external_heat=0):
         pass
     if (category or "").strip().lower() in HOT_CATEGORIES:
         return True
-    return bool(HOT_TITLE_PAT.search(title or ""))
+    if HOT_TITLE_PAT.search(title or ""):
+        return True
+    if hot_names:
+        low = (title or "").lower()
+        for n in hot_names:
+            if len(n) >= 2 and n.lower() in low:
+                return True
+    return False
 
 
 def one_liner(title, summary, body):
@@ -388,13 +397,14 @@ def one_liner(title, summary, body):
     return (title or "").strip()[:60]
 
 
-def brief_check(title, summary, body, category="", featured=False, external_heat=0):
-    """非热点长文压缩为一句话简讯；热点/报告/音乐史原样保留。
+def brief_check(title, summary, body, category="", featured=False, external_heat=0,
+                hot_names=None):
+    """非热点长文压缩为一句话简讯；热点/报告/音乐史/热门歌手原样保留。
 
     返回 (changed, summary, body, is_brief, read_minutes)
       changed=False 时后面字段都是 None，表示不需要动。
     """
-    if is_hot(title, category, featured, external_heat):
+    if is_hot(title, category, featured, external_heat, hot_names):
         return False, None, None, None, None
     body = body or ""
     summary = summary or ""

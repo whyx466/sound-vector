@@ -44,6 +44,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT_DIR = os.path.join(HERE, "out")
 CHART_DIR = os.path.join(OUT_DIR, "charts")
 
+
+def _hot_names():
+    """热门歌手名集合（release_artists.json 重点艺人）：命中者不压成一句话。
+    2026-11-29 用户要求「热门/重要的不要一句话，要长篇」。只读本地名单，0 网络请求。"""
+    d = load_json(os.path.join(HERE, "release_artists.json")) or {}
+    out = set()
+    for a in (d.get("artists") or []):
+        for k in ("name", "alias"):
+            v = str(a.get(k) or "").strip()
+            if len(v) >= 2:
+                out.add(v.lower())
+    return out
+
 REST = os.environ.get("WB_REST_URL", "https://mp-api.app.workbuddy.host/.cloud/database/rest").rstrip("/")
 # 不硬编码：本机用 WB_KEY 环境变量或 .wb_key 文件；公开仓库由 GitHub Secrets 注入。
 def _load_key():
@@ -535,10 +548,12 @@ def filter_rows(rows, existing, limit=0):
         # 简讯优先（2026-11-19 用户要求：重点一句话讲透，只有热点才多内容）：
         # 非热点长文压缩成一句话简讯；热点/报告/音乐史保留正文与数字。
         if not r.get("is_brief"):
+            if "_hot_names_cache" not in globals():
+                globals()["_hot_names_cache"] = _hot_names()
             chg, ns, nb, nib, nrm = distill.brief_check(
                 r["title"], r.get("summary") or "", r.get("body") or "",
                 r.get("category") or "", bool(r.get("featured")),
-                r.get("external_heat") or 0)
+                r.get("external_heat") or 0, globals()["_hot_names_cache"])
             if chg:
                 stats["briefed"] += 1
                 r["summary"], r["body"] = ns, nb

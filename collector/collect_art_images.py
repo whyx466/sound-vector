@@ -32,13 +32,18 @@ def log(msg):
 
 # --------------------------------------------------------------- 资讯配图
 
-def article_candidates(rows, days, limit):
+def article_candidates(rows, days, limit, artist_index=None):
+    """选待配图文章。2026-11-29 用户改口：一句话简讯也要「时不时插个图」，
+    热门歌手（尤其海外在华热门 + 内地/港澳台热门）的简讯尽量配。
+    所以简讯不再硬跳过，而是：
+      - 长篇/官宣仍优先（正文配图体验最好）；
+      - 简讯里命中热门歌手的排前面（能拿歌手头像兜底，配图成功率高）；
+      - 纯无名简讯排最后，名额有限时自然轮不到，实现「时不时插一张」而非全插。
+    """
     cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
     out = []
     for r in rows:
         if r.get("image"):
-            continue
-        if r.get("is_brief"):
             continue
         if str(r.get("verify_status") or "") == "fake":
             continue
@@ -48,10 +53,19 @@ def article_candidates(rows, days, limit):
         d = str(r.get("publish_date") or "")[:10]
         if d and d < cutoff:
             continue
+        brief = bool(r.get("is_brief"))
         # 有正文/长摘要/官宣的排前面：用户要求「重要的长篇优先配人物图」
         weight = (2 if r.get("featured") else 0) + min(
             3, len(str(r.get("body") or "")) // 400) + min(
             2, len(str(r.get("summary") or "")) // 100)
+        if brief:
+            # 简讯基础权重压低；命中热门歌手则回补 2 分，优先于无名简讯
+            weight -= 1
+            if artist_index:
+                blob = " ".join(str(r.get(k) or "") for k in
+                                ("title", "title_cn", "summary", "summary_cn")).lower()
+                if any(needle in blob for needle, _ in artist_index):
+                    weight += 2
         out.append((-weight, d, r))
     out.sort(key=lambda x: (x[0], x[1]), reverse=False)
     out.sort(key=lambda x: x[1], reverse=True)
@@ -119,8 +133,10 @@ def run_articles(args):
         pass
     # 长名优先：先匹配「泰勒·斯威夫特」再匹配「泰勒」，避免短名抢先命中错人。
     artist_index.sort(key=lambda x: len(x[0]), reverse=True)
-    todo = article_candidates(rows, args.days, args.limit)
-    log("articles %d 条，待配图 %d 条（近 %d 天、非简讯）" % (len(rows), len(todo), args.days))
+    todo = article_candidates(rows, args.days, args.limit, artist_index)
+    nbrief = sum(1 for r in todo if r.get("is_brief"))
+    log("articles %d 条，待配图 %d 条（近 %d 天；其中简讯 %d 条，含热门歌手的优先）"
+        % (len(rows), len(todo), args.days, nbrief))
     if args.dry_run:
         for r in todo[:15]:
             log("  [dry] %s | %s" % (str(r.get("publish_date"))[:10], (r.get("title") or "")[:52]))
