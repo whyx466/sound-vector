@@ -85,7 +85,7 @@ jobs:
           PYTHONIOENCODING: utf-8
           TCB_SECRET: ${{ secrets.TCB_SECRET }}
           TCB_ENV: cloud1-d2gbl3adwca0808e3
-        run: python collector/cloud_writer.py --tcb --no-llm --limit 120
+        run: python collector/cloud_writer.py --tcb --limit 120
 
       # cloud_writer 默认只取「最新修改的一个 batch」，三个新源各自落盘会被互相覆盖。
       # 这里用 --batch 显式指定，把 YouTube / iTunes 两个批次分别入库。
@@ -99,7 +99,7 @@ jobs:
             f=$(ls -1t collector/out/batch_${p}_*.json 2>/dev/null | head -1)
             if [ -n "$f" ]; then
               echo "写入 $f"
-              python collector/cloud_writer.py --tcb --no-llm --no-translate --batch "$f" || true
+              python collector/cloud_writer.py --tcb --no-translate --batch "$f" || true
             fi
           done
         continue-on-error: true
