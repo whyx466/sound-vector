@@ -19,8 +19,8 @@
 其中 22 位 ID 直接拼成 https://open.spotify.com/track/<ID>。
 
 只在「相对上一轮快照发生变化」时产出（榜首易主 / 新歌进 Top5），
-不把整份榜单每小时复制一遍。复用 collect_charts 的 _last_snapshot.json 做对比，
-不另起基线，避免和榜单变化简讯重复刷屏。
+不把整份榜单每小时复制一遍。用独立的 _spotify_links_last.json 做对比，
+由心跳 git add 持久化；不与 collect_charts 共用基线，避免互相覆盖。
 
 用法：
   python collect_spotify_links.py --proxy 10808        # 指定代理
