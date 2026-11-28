@@ -15,6 +15,7 @@
 import argparse
 import difflib
 import json
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -63,20 +64,61 @@ def probe_article(r):
     return r, IMG.pick_image(page) if page else ""
 
 
+def _name_needles(name, alias):
+    """一个歌手可用来匹配的检索词。短于 2 字（中文）或 3 字（英文）的丢弃，
+    避免 'SUD'、'KUN' 这类在正文里到处误命中。"""
+    out = []
+    for s in (name, alias):
+        s = str(s or "").strip()
+        if not s:
+            continue
+        # 带空格的组合艺名（如 PSYCHIC FEVER from EXILE TRIBE）拆成主名，太长的全名不必匹配
+        s = s.split(" from ")[0].strip()
+        has_cjk = bool(re.search(r"[\u4e00-\u9fff]", s))
+        if has_cjk:
+            if len(s) >= 2:
+                out.append(s)
+        elif len(s) >= 3 and re.fullmatch(r"[A-Za-z0-9.&'\- ]+", s):
+            out.append(s)
+    return out
+
+
+def match_artist_fallback(r, artist_index):
+    """原文没图、也没结构化关联歌手时，从标题/摘要/正文前段匹配有头像的歌手。
+    返回匹配到的歌手头像 fileID；匹配不到返回 ''。
+    artist_index: [(needle_lower, fid)]，按 needle 长度降序（长名优先，避免子串误命中）。"""
+    text = " ".join(str(r.get(k) or "") for k in
+                    ("title", "title_cn", "summary", "summary_cn")).strip()
+    body = str(r.get("body") or "")[:800]
+    if body:
+        text += " " + body
+    low = text.lower()
+    for needle, fid in artist_index:
+        if needle in low:
+            return fid
+    return ""
+
+
 def run_articles(args):
     rows = tcb_sink.fetch_all("articles")
     # 原文页没图时，如果这篇关联了已有头像的歌手，就拿歌手头像兜底
     # （用户点名「著名歌手的资讯尽可能配人物图」）。fileID 已经是云存储直链，不用再传。
     avatars = {}
+    artist_index = []
     try:
         for a in tcb_sink.fetch_all("artists"):
-            if a.get("avatar"):
-                try:
-                    avatars[int(a.get("id") or 0)] = a["avatar"]
-                except (TypeError, ValueError):
-                    pass
+            if not a.get("avatar"):
+                continue
+            try:
+                avatars[int(a.get("id") or 0)] = a["avatar"]
+            except (TypeError, ValueError):
+                pass
+            for needle in _name_needles(a.get("name"), a.get("alias")):
+                artist_index.append((needle.lower(), a["avatar"]))
     except Exception:
         pass
+    # 长名优先：先匹配「泰勒·斯威夫特」再匹配「泰勒」，避免短名抢先命中错人。
+    artist_index.sort(key=lambda x: len(x[0]), reverse=True)
     todo = article_candidates(rows, args.days, args.limit)
     log("articles %d 条，待配图 %d 条（近 %d 天、非简讯）" % (len(rows), len(todo), args.days))
     if args.dry_run:
@@ -95,14 +137,18 @@ def run_articles(args):
             if img:
                 found.append((r, img, ""))
                 continue
+            fid = ""
             for aid in (r.get("artist_ids") or []):
                 try:
                     fid = avatars.get(int(aid))
                 except (TypeError, ValueError):
                     fid = None
                 if fid:
-                    found.append((r, "", fid))
                     break
+            if not fid:
+                fid = match_artist_fallback(r, artist_index)
+            if fid:
+                found.append((r, "", fid))
     log("原文页/歌手头像找到可用图片 %d/%d 条" % (len(found), len(todo)))
 
     cache = {}
@@ -136,13 +182,16 @@ def _sim(a, b):
     return difflib.SequenceMatcher(None, a, b).ratio()
 
 
-def itunes_art(name):
+def itunes_art(name, match_name=None, country="US"):
     """返回 (图片地址, 命中名, 相似度)；iTunes 的 musicArtist 不带 artwork，
-    所以走 album / musicVideo，拿到的封面/MV 图就是 KTV 那种歌手墙图。"""
+    所以走 album / musicVideo，拿到的封面/MV 图就是 KTV 那种歌手墙图。
+    match_name：搜索词与比对名不同时用（如搜「Mayday 五月天」，比对名仍是「五月天」）。
+    country：默认美区；华语/日韩艺人要用本地区，否则会命中同名欧美艺人。"""
     best = None
+    compare = match_name or name
     for entity in ("album", "musicVideo"):
         u = "https://itunes.apple.com/search?" + urllib.parse.urlencode({
-            "term": name, "entity": entity, "limit": 5, "country": "US"})
+            "term": name, "entity": entity, "limit": 5, "country": country})
         try:
             req = urllib.request.Request(u, headers={"User-Agent": IMG.UA})
             d = json.loads(urllib.request.urlopen(req, timeout=20, context=IMG._CTX).read().decode())
@@ -152,7 +201,7 @@ def itunes_art(name):
             art = str(x.get("artworkUrl100") or "")
             if not art:
                 continue
-            score = _sim(name, x.get("artistName"))
+            score = _sim(compare, x.get("artistName"))
             if best is None or score > best[2]:
                 best = (art.replace("100x100bb", "600x600bb"),
                         x.get("artistName") or "", score)
@@ -160,6 +209,13 @@ def itunes_art(name):
             break
     return best or ("", "", 0.0)
 
+
+# 有些艺人的中文名和英文别名在 iTunes 美区都命中同名艺人（五月天→美国乐队 Mayday / Vayb），
+# 必须用本地区 + 组合检索才命中本人，再用中文名做相似度校验。
+# 值 = (检索词, 比对名, 地区)
+SEARCH_HINT = {
+    "五月天": ("五月天", "五月天", "TW"),
+}
 
 def best_art(row):
     """中文名 / 艺名都试一遍：库里 Gareth.T 的 alias 是「汤令山」，
@@ -169,10 +225,13 @@ def best_art(row):
     if alias and alias not in names:
         names.append(alias)
     best = ("", "", 0.0)
-    for nm in names:
-        if not nm:
-            continue
-        art, hit, score = itunes_art(nm)
+    pairs = [(nm, None, "US") for nm in names if nm]
+    # 特例：本地区检索（如五月天用 TW 区），比对名仍用原中文名，避免同名欧美艺人蒙混过关。
+    hint = SEARCH_HINT.get(names[0]) if names else None
+    if hint:
+        pairs.insert(0, (hint[0], hint[1], hint[2]))
+    for nm, compare, country in pairs:
+        art, hit, score = itunes_art(nm, match_name=compare, country=country)
         if score > best[2]:
             best = (art, hit, score)
         if best[2] >= 0.95:
@@ -219,7 +278,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--kind", default="articles", choices=["articles", "artists", "all"])
     ap.add_argument("--limit", type=int, default=60)
-    ap.add_argument("--days", type=int, default=30, help="资讯只补最近 N 天的")
+    ap.add_argument("--days", type=int, default=365,
+                    help="资讯补最近 N 天的；默认 365=覆盖全部存量长篇（用户要求尽可能配图）")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
