@@ -739,6 +739,10 @@ PUBLISHER_FEEDS = [
     ("DJ Mag", "https://djmag.com/rss", "electro"),
     ("Slipped Disc", "https://slippedisc.com/feed/", "classical"),
     ("Soompi", "https://www.soompi.com/feed", "kpop"),
+    # 2026-11-29：韩团/K-pop、J-pop 覆盖。Koreaboo 实测 200 且是真 RSS；
+    # Yahoo Japan 娱乐频道按 jpop 直接收（关键词过滤后 0 条，故不进 MUSIC_ONLY_FEEDS）。
+    ("Koreaboo", "https://www.koreaboo.com/feed/", "kpop"),
+    ("Yahoo Japan Ent", "https://news.yahoo.co.jp/rss/topics/entertainment.xml", "jpop"),
     # Hypebot：/hypebot/atom.xml 等全部 404，网站已无 RSS，2026-11-19 实测，移除
     # ("Hypebot", "https://www.hypebot.com/hypebot/atom.xml", None),
     # --- 演出/现场/场馆/票务 ---
@@ -787,6 +791,9 @@ MUSIC_ONLY_FEEDS = {
     # 2026-11-19 全球补源里三个非纯音乐源，同样必须过关键词
     "The Hindu Music", "Rolling Stone Brasil", "InterMedia",
 }
+# Yahoo Japan Ent 特意不过滤：实测 8 条全是「LiSA 离婚」「舞台中止」这类艺人动态，
+# 日文音乐关键词命中 0 条。用户要「全球各地、不管大牌还是腰部都尽量抓资讯」，
+# 所以按 jpop 收，靠每源配额（per<=5）控量，NON_MUSIC_PAT 红线照旧卡。
 
 # 多语言音乐相关性判据（英/中/泰/印尼/越），只在 MUSIC_ONLY_FEEDS 上生效。
 # 分强/弱两档：强词单独出现即可判音乐（music/歌手/เพลง/ca sĩ…），

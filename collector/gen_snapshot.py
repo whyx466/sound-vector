@@ -46,7 +46,9 @@ KEEP = [
     "id", "category", "title", "summary", "source", "source_url", "tag",
     "publish_date", "featured", "sort_order", "created_at", "region", "entity_ids",
     "is_brief", "concert_ids", "artist_ids", "view_count", "external_heat",
-    "verify_status", "cross_source_count", "title_cn", "summary_cn",
+    "verify_status", "cross_source_count",     "title_cn", "summary_cn",
+    # 2026-11-29：原文页抓来的头图（云存储 fileID），一句话简讯不会写这个字段
+    "image",
 ]
 # 这些值等于默认值时直接省略，能省约 15% 体积
 FALSY = (None, "", [], 0, False)
@@ -65,6 +67,7 @@ CONCERT_KEEP = [
 ]
 ARTIST_KEEP = [
     "id", "name", "alias", "region", "genre", "summary", "wiki_url", "hot", "sort_order",
+    "avatar",  # 2026-11-29：歌手头像，KTV 式圆头像；没抓到走文字首字兜底
 ]
 
 

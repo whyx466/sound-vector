@@ -1,0 +1,64 @@
+name: 声向资讯配图与歌手头像
+
+# 2026-11-29 用户要求：「重要长篇资讯配明星人物图（原网页有图就抓），
+# 一句话简讯不配；歌手栏头像像 KTV 那样」。图片存微信云存储，
+# fileID 写回 articles.image / artists.avatar，包内快照带出去首屏 0 请求。
+#
+# 与 collect.yml 分开：这一步慢（352 个歌手按 iTunes 限流要 20 分钟），
+# 每天两轮即可；资讯图只补最近 14 天、非简讯、原文页确实有 og:image 的。
+#
+# 不 push：推送会触发云托管重建，没必要。
+
+on:
+  schedule:
+    - cron: '41 3,15 * * *'
+  workflow_dispatch: {}
+
+concurrency:
+  group: soundvector-art-images
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 资讯配图（原文页 og:image → 云存储）
+        env:
+          PYTHONIOENCODING: utf-8
+          TCB_SECRET: ${{ secrets.TCB_SECRET }}
+          TCB_ENV: cloud1-d2gbl3adwca0808e3
+        run: python collector/collect_art_images.py --kind articles --limit 140 --days 14 --workers 8
+        continue-on-error: true
+
+      - name: 歌手头像（iTunes artwork → 云存储）
+        env:
+          PYTHONIOENCODING: utf-8
+          TCB_SECRET: ${{ secrets.TCB_SECRET }}
+          TCB_ENV: cloud1-d2gbl3adwca0808e3
+        run: python collector/collect_art_images.py --kind artists --limit 400
+        continue-on-error: true
+
+      - name: 汇总（图片覆盖率）
+        if: always()
+        env:
+          PYTHONIOENCODING: utf-8
+          TCB_SECRET: ${{ secrets.TCB_SECRET }}
+          TCB_ENV: cloud1-d2gbl3adwca0808e3
+        run: >
+          python -c "import sys; sys.path.insert(0,'collector'); import tcb_sink;
+          a=tcb_sink.fetch_all('articles'); b=tcb_sink.fetch_all('artists');
+          print('articles',len(a),'带图',sum(1 for r in a if r.get('image')));
+          print('artists',len(b),'带头像',sum(1 for r in b if r.get('avatar')))"
