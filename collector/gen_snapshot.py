@@ -59,7 +59,9 @@ CONCERT_KEEP = [
     "artist_ids", "sort_order",
     # 2026-11-28：海报（云存储 fileID）与场次字段必须进包，
     # 否则首屏走包内快照时海报永远不显示（只在下拉刷新后才出现）。
-    "poster", "poster_thumb", "show_start", "show_date_note", "show_time", "external_id",
+    "poster", "show_start", "show_date_note", "show_time", "external_id",
+    # poster_thumb 不单独带：采集时两者是同一个 fileID，前端 concertFromRow 有
+    # `posterThumb: row.poster_thumb || row.poster` 兜底，带上等于重复 278 份字符串。
 ]
 ARTIST_KEEP = [
     "id", "name", "alias", "region", "genre", "summary", "wiki_url", "hot", "sort_order",
@@ -81,6 +83,8 @@ def main():
     ap.add_argument("--dump", default="", help="dump.json 路径，默认取最新备份")
     ap.add_argument("--limit", type=int, default=0, help="取最新 N 条；0 = 全量（默认）")
     ap.add_argument("--no-body", action="store_true", help="不打包正文（详情页只给摘要 + 原文链接）")
+    ap.add_argument("--body-limit", type=int, default=0,
+                    help="只给最新 N 条带正文，其余不带（0=全部带）。控制主包体积用")
     ap.add_argument("--no-local", action="store_true",
                     help="不并入 备份/local-store 的本地增量（只用 dump）")
     ap.add_argument("--out", default=OUT)
@@ -154,9 +158,12 @@ def main():
         rows = rows[:args.limit]
 
     with_body = not args.no_body
-    keys = KEEP + (["body"] if with_body else [])
     out = []
-    for r in rows:
+    for idx, r in enumerate(rows):
+        # 正文只给最新 N 条：整包体积的大头就是 body，全带上 1400 条会顶穿 2MB 主包。
+        # 旧稿不带 body，前端点进详情再走云端补（bodyPending 逻辑本来就有兜底）。
+        keep_body = with_body and (args.body_limit <= 0 or idx < args.body_limit)
+        keys = KEEP + (["body"] if keep_body else [])
         item = {}
         for k in keys:
             v = r.get(k)
@@ -196,10 +203,19 @@ def main():
 
     concerts = dump.get("concerts") or []
     artists = dump.get("artists") or []
+
+    def pick_artist(r):
+        d = pick(r, ARTIST_KEEP)
+        # 歌手简介在列表里只显示两行，整段带进包纯属浪费（341 个歌手能省几十 KB）
+        s = d.get("summary")
+        if isinstance(s, str) and len(s) > 120:
+            d["summary"] = s[:120]
+        return d
+
     stage = {
         "generatedAt": payload["generatedAt"],
         "concerts": [pick(r, CONCERT_KEEP) for r in concerts],
-        "artists": [pick(r, ARTIST_KEEP) for r in artists],
+        "artists": [pick_artist(r) for r in artists],
     }
     stage_body = json.dumps(stage, ensure_ascii=False, separators=(",", ":"))
     stage_out = os.path.join(os.path.dirname(args.out), "stage.js")
