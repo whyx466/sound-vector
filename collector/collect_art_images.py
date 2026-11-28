@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """给资讯补配图、给歌手补头像（2026-11-29）。
 
-资讯：只处理非「一句话」简讯，从原文页 og:image / twitter:image / JSON-LD 取图，
+资讯：长篇优先配图；一句话简讯也纳入（命中热门歌手的优先），从原文页
+      og:image / twitter:image / JSON-LD 取图，取不到用歌手头像兜底；
       下载后传微信云存储写 articles.image。取不到就留空，不硬凑站标。
 歌手：iTunes Search API 免 key（album/musicVideo 的 artwork 实测可取 600×600），
       下载后传云存储写 artists.avatar。
