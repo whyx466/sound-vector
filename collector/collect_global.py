@@ -971,6 +971,10 @@ def parse_feed(xml):
     return out
 
 
+# 韩团/K-pop、J-pop 源给 3 倍配额：limit=120 / 50 源每源只有 2 条，太少。
+PRIORITY_MUSIC_FEEDS = {"Soompi", "Koreaboo", "Yahoo Japan Ent"}
+
+
 def source_rss(limit=25):
     out = []
     # 源已到 30+（含东南亚）。固定每源 5 条会让排在队尾的东南亚源吃不到配额，
@@ -980,7 +984,7 @@ def source_rss(limit=25):
     # 快速模式时间预算：临近预算就停止抓新源，保证正常收尾落盘（不被外部 timeout 强杀丢 batch）
     deadline = time.monotonic() + 150 if FAST_MODE else None
     for name, url, hint in feeds:
-        if len(out) >= limit * 2:
+        if len(out) >= limit * 3:
             break
         if deadline and time.monotonic() > deadline:
             log("  rss 时间预算到（已收 %d 条），收尾落盘" % len(out))
@@ -990,12 +994,13 @@ def source_rss(limit=25):
             continue
         ents = parse_feed(xml)
         music_only = name in MUSIC_ONLY_FEEDS
+        this_per = per * 3 if name in PRIORITY_MUSIC_FEEDS else per
         # 综合媒体先多取 5 倍候选，再用音乐关键词筛出真正能收的那几条。
-        cand = ents[:per * 5] if music_only else ents[:per]
+        cand = ents[:this_per * 5] if music_only else ents[:this_per]
         got = 0
         skipped = 0
         for title, link, date, desc in cand:
-            if got >= per:
+            if got >= this_per:
                 break
             if not title or not link.startswith("http"):
                 continue
