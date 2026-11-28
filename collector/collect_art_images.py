@@ -65,6 +65,18 @@ def probe_article(r):
 
 def run_articles(args):
     rows = tcb_sink.fetch_all("articles")
+    # 原文页没图时，如果这篇关联了已有头像的歌手，就拿歌手头像兜底
+    # （用户点名「著名歌手的资讯尽可能配人物图」）。fileID 已经是云存储直链，不用再传。
+    avatars = {}
+    try:
+        for a in tcb_sink.fetch_all("artists"):
+            if a.get("avatar"):
+                try:
+                    avatars[int(a.get("id") or 0)] = a["avatar"]
+                except (TypeError, ValueError):
+                    pass
+    except Exception:
+        pass
     todo = article_candidates(rows, args.days, args.limit)
     log("articles %d 条，待配图 %d 条（近 %d 天、非简讯）" % (len(rows), len(todo), args.days))
     if args.dry_run:
@@ -81,13 +93,22 @@ def run_articles(args):
             except Exception:
                 continue
             if img:
-                found.append((r, img))
-    log("原文页找到可用图片 %d/%d 条" % (len(found), len(todo)))
+                found.append((r, img, ""))
+                continue
+            for aid in (r.get("artist_ids") or []):
+                try:
+                    fid = avatars.get(int(aid))
+                except (TypeError, ValueError):
+                    fid = None
+                if fid:
+                    found.append((r, "", fid))
+                    break
+    log("原文页/歌手头像找到可用图片 %d/%d 条" % (len(found), len(todo)))
 
     cache = {}
     ok = fail = 0
-    for i, (r, img) in enumerate(found, 1):
-        fid = IMG.upload_image(img, "articles", cache=cache, min_w=260, min_h=170)
+    for i, (r, img, direct) in enumerate(found, 1):
+        fid = direct or IMG.upload_image(img, "articles", cache=cache, min_w=260, min_h=170)
         if not fid:
             fail += 1
             continue
@@ -140,13 +161,32 @@ def itunes_art(name):
     return best or ("", "", 0.0)
 
 
+def best_art(row):
+    """中文名 / 艺名都试一遍：库里 Gareth.T 的 alias 是「汤令山」，
+    iTunes 只认 Gareth.T；薛之谦 → Joker Xue、米津玄師 → Kenshi Yonezu 同理。"""
+    names = [str(row.get("name") or "").strip()]
+    alias = str(row.get("alias") or "").strip()
+    if alias and alias not in names:
+        names.append(alias)
+    best = ("", "", 0.0)
+    for nm in names:
+        if not nm:
+            continue
+        art, hit, score = itunes_art(nm)
+        if score > best[2]:
+            best = (art, hit, score)
+        if best[2] >= 0.95:
+            break
+    return best
+
+
 def run_artists(args):
     rows = tcb_sink.fetch_all("artists")
     todo = [r for r in rows if not r.get("avatar") and r.get("name")][:args.limit]
     log("artists %d 条，待补头像 %d 条" % (len(rows), len(todo)))
     if args.dry_run:
         for r in todo[:15]:
-            art, hit, score = itunes_art(r["name"])
+            art, hit, score = best_art(r)
             log("  [dry] %-16s → %-20s %.2f %s" % (r["name"], hit, score, art[:52]))
             time.sleep(3.2)
         return
@@ -154,7 +194,7 @@ def run_artists(args):
     cache = {}
     ok = fail = miss = 0
     for i, r in enumerate(todo, 1):
-        art, hit, score = itunes_art(r["name"])
+        art, hit, score = best_art(r)
         if not art or score < 0.5:
             miss += 1
         else:
