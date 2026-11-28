@@ -1,0 +1,90 @@
+name: 声向演出票务采集
+
+# 演出票务是低频变化数据，但用户要求「票务要及时更新」：
+# 每 2 小时把港澳台 + 东南亚五个源各扫一遍，collect_shows.py 会先读云端
+# external_id / source_url 做整条跳过，第二轮起只处理新卡片，很快。
+#
+# 与 collect.yml 的关系：独立 workflow、独立 concurrency，不排队也不 push
+# （push 会触发云托管重建，没必要）。写库只碰 concerts 集合，不和资讯抢。
+
+on:
+  schedule:
+    # 错开 :00（GitHub 对整点 cron 拖得最狠）
+    - cron: '23 */2 * * *'
+  workflow_dispatch: {}
+
+concurrency:
+  group: soundvector-shows
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  shows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 澳门售票网
+        env:
+          PYTHONIOENCODING: utf-8
+          TCB_SECRET: ${{ secrets.TCB_SECRET }}
+          TCB_ENV: cloud1-d2gbl3adwca0808e3
+        run: python collector/collect_shows.py --source macau
+        continue-on-error: true
+
+      - name: 香港 ohmyhk
+        env:
+          PYTHONIOENCODING: utf-8
+          TCB_SECRET: ${{ secrets.TCB_SECRET }}
+          TCB_ENV: cloud1-d2gbl3adwca0808e3
+        run: python collector/collect_shows.py --source hk
+        continue-on-error: true
+
+      - name: 泰国 Eventpop
+        env:
+          PYTHONIOENCODING: utf-8
+          TCB_SECRET: ${{ secrets.TCB_SECRET }}
+          TCB_ENV: cloud1-d2gbl3adwca0808e3
+        run: python collector/collect_shows.py --source ep
+        continue-on-error: true
+
+      - name: 马来西亚 klconcert
+        env:
+          PYTHONIOENCODING: utf-8
+          TCB_SECRET: ${{ secrets.TCB_SECRET }}
+          TCB_ENV: cloud1-d2gbl3adwca0808e3
+        # klconcert 卡片多、海外 CDN 慢，单跑就给足时间
+        run: python collector/collect_shows.py --source klc
+        continue-on-error: true
+
+      - name: 台湾 OPENTIX
+        env:
+          PYTHONIOENCODING: utf-8
+          TCB_SECRET: ${{ secrets.TCB_SECRET }}
+          TCB_ENV: cloud1-d2gbl3adwca0808e3
+        run: python collector/collect_shows.py --source opentix --opentix-limit 20
+        continue-on-error: true
+
+      # 心跳不是给云托管用的（本 workflow 不 push），只是让「这轮到底跑没跑成」
+      # 在 GitHub 上一眼可见：失败也照样打印库里的真实条数。
+      - name: 汇总（库里演出条数与海报覆盖）
+        if: always()
+        env:
+          PYTHONIOENCODING: utf-8
+          TCB_SECRET: ${{ secrets.TCB_SECRET }}
+          TCB_ENV: cloud1-d2gbl3adwca0808e3
+        run: >
+          python -c "import sys,collections; sys.path.insert(0,'collector'); import tcb_sink;
+          rows=tcb_sink.fetch_all('concerts');
+          print('concerts 总数', len(rows), '带海报', sum(1 for r in rows if r.get('poster')));
+          print(collections.Counter((r.get('region') or '未知') for r in rows).most_common(12))"
