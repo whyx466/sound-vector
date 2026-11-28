@@ -36,6 +36,17 @@ jobs:
         run: python collector/collect_charts.py --proxy direct
         continue-on-error: true
 
+      # Spotify 公开链接 + 机器中文简介（2026-11-29 用户拍板方案1）：
+      # 只存 open.spotify.com 链接 + 我们规则模板写的中文短评，
+      # 不调 Spotify API、不抓曲目元数据/音频/封面，符合条款「不建 Spotify 内容库」。
+      # 数据源是 kworb 公开榜单镜像里的 track ID；独立基线 _spotify_links_last.json
+      # 由心跳 git add 持久化，避免和 collect_charts 共用基线互相覆盖。
+      - name: Spotify 公开链接采集（只存链接+机器中文简介）
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python collector/collect_spotify_links.py --proxy direct
+        continue-on-error: true
+
       # 艺人新歌上架（网易云 artist/albums，带精确发布日期）：补媒体 RSS 的盲区，
       # 命中「某艺人某天发新歌」这类平台一手事件（周深/汤令山实测可抓）。
       - name: 艺人新歌上架监测（网易云平台一手发行页）
@@ -89,13 +100,13 @@ jobs:
 
       # cloud_writer 默认只取「最新修改的一个 batch」，三个新源各自落盘会被互相覆盖。
       # 这里用 --batch 显式指定，把 YouTube / iTunes 两个批次分别入库。
-      - name: 写入 YouTube/iTunes 批次（--batch 显式指定，避免被 latest 覆盖）
+      - name: 写入 YouTube/iTunes/Spotify 批次（--batch 显式指定，避免被 latest 覆盖）
         env:
           PYTHONIOENCODING: utf-8
           TCB_SECRET: ${{ secrets.TCB_SECRET }}
           TCB_ENV: cloud1-d2gbl3adwca0808e3
         run: |
-          for p in youtube itunes; do
+          for p in youtube itunes spotify; do
             f=$(ls -1t collector/out/batch_${p}_*.json 2>/dev/null | head -1)
             if [ -n "$f" ]; then
               echo "写入 $f"
@@ -130,6 +141,8 @@ jobs:
           git config user.email "bot@users.noreply.github.com"
           git config core.quotepath false
           git add collector/out/charts/_last_snapshot.json
+          # Spotify 链接采集的独立基线：不提交的话 runner 每轮都当首轮、重复产 6 条榜首
+          git add collector/out/charts/_spotify_links_last.json 2>/dev/null || true
           # 用户提问的补采状态：不提交的话每轮都会重复搜同一批问题
           git add collector/out/state 2>/dev/null || true
           # 心跳时间戳：每轮内容都不同，保证每轮必有一次 commit+push
