@@ -1,0 +1,299 @@
+{
+ "米津玄师": {
+  "mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046",
+  "score": 100,
+  "matched": "米津玄師",
+  "detail": {
+   "name": "米津玄師",
+   "country": "JP",
+   "type": "Person",
+   "begin": "1991",
+   "aliases": [
+    "Kenshi Yonezu",
+    "米津玄師",
+    "켄시 요네즈"
+   ]
+  }
+ },
+ "ILLIT": {
+  "mbid": "6b128dd7-e998-4edb-a4f5-400fef190445",
+  "score": 100,
+  "matched": "ILLIT",
+  "detail": {
+   "name": "ILLIT",
+   "country": "KR",
+   "type": "Group",
+   "begin": "2023",
+   "aliases": [
+    ":ll:+",
+    "I'LL-IT",
+    "ILLIT",
+    "아일릿"
+   ]
+  }
+ },
+ "维多利亚·穆洛娃": {
+  "mbid": "f3d8c154-208d-4efa-b52d-7e9f16adcdae",
+  "score": 100,
+  "matched": "喜多郎",
+  "detail": {
+   "name": "喜多郎",
+   "country": "JP",
+   "type": "Person",
+   "begin": "1953",
+   "aliases": [
+    "Kitaro",
+    "Kitaro (喜多郎)",
+    "Kitaro Takahashi",
+    "Masanori Takahashi",
+    "kitarou",
+    "きたろう",
+    "たかはし まさのり",
+    "喜多郞",
+    "高橋 正則",
+    "高橋正則"
+   ]
+  }
+ },
+ "张国勇": {
+  "mbid": "d780609b-eca5-4277-a0c2-801cc0404764",
+  "score": 100,
+  "matched": "張國榮",
+  "detail": {
+   "name": "張國榮",
+   "country": "HK",
+   "type": "Person",
+   "begin": "1956",
+   "aliases": [
+    "Cheung Kwok Wing",
+    "Gor Gor",
+    "Leslie Cheung",
+    "Zhang Guorong",
+    "レスリー・チャン",
+    "哥哥",
+    "张国荣",
+    "張國榮"
+   ]
+  }
+ },
+ "Sal Priadi": {
+  "mbid": "b789cb1f-3805-4c1c-ac6c-c6cca2787f55",
+  "score": 100,
+  "matched": "Sal Priadi",
+  "detail": {
+   "name": "Sal Priadi",
+   "country": "ID",
+   "type": "Person",
+   "begin": "1992",
+   "aliases": [
+    "Salmantyo Ashrizky Priadi"
+   ]
+  }
+ },
+ "JKT48": null,
+ "Tulus": {
+  "mbid": "3e334ee6-7630-4632-b2b6-1c65b36ad515",
+  "score": 100,
+  "matched": "Tulus",
+  "detail": {
+   "name": "Tulus",
+   "country": "NO",
+   "type": "Group",
+   "begin": "1991",
+   "aliases": []
+  }
+ },
+ "Shye": {
+  "mbid": "cfb3d483-210a-414b-a2bb-edc4ea9435a3",
+  "score": 100,
+  "matched": "Shye",
+  "detail": {
+   "name": "Shye",
+   "country": "AU",
+   "type": "Person",
+   "begin": "1999",
+   "aliases": []
+  }
+ },
+ "King Gnu": null,
+ "薛之谦": {
+  "mbid": "a7d64787-c8ae-4aee-a365-30c5a8e91fe3",
+  "score": 100,
+  "matched": "薛之谦",
+  "detail": {
+   "name": "薛之谦",
+   "country": "CN",
+   "type": "Person",
+   "begin": "1983",
+   "aliases": [
+    "Jacky Xue",
+    "Joker Xue",
+    "Xue Zhiqian",
+    "薛之謙",
+    "薛之谦"
+   ]
+  }
+ },
+ "Rosalía": {
+  "mbid": "25f3abd9-63b5-471a-bd25-feb9672dfa11",
+  "score": 100,
+  "matched": "ROSALÍA",
+  "detail": {
+   "name": "ROSALÍA",
+   "country": "ES",
+   "type": "Person",
+   "begin": "1992",
+   "aliases": [
+    "LA ROSALÍA",
+    "Rosalía Vila Tobella"
+   ]
+  }
+ },
+ "PSYCHIC FEVER": {
+  "mbid": "8997aa08-9265-4842-b5ed-e016dbc4e543",
+  "score": 100,
+  "matched": "Fever Fever",
+  "detail": {
+   "name": "Fever Fever",
+   "country": null,
+   "type": "Group",
+   "begin": "",
+   "aliases": []
+  }
+ },
+ "Cliff Richard": null,
+ "Carl Craig": {
+  "mbid": "6732e9f3-5f24-4ba4-aef1-a2a49442b96b",
+  "score": 100,
+  "matched": "Carl Craig",
+  "detail": {
+   "name": "Carl Craig",
+   "country": "US",
+   "type": "Person",
+   "begin": "1969",
+   "aliases": [
+    "Carl Daniel Craig",
+    "Carl Graig"
+   ]
+  }
+ },
+ "The Chicks": {
+  "mbid": "3248ed2d-bada-41b5-a7b6-ac88faa1f1ac",
+  "score": 100,
+  "matched": "The Chicks",
+  "detail": {
+   "name": "The Chicks",
+   "country": "US",
+   "type": "Group",
+   "begin": "1989",
+   "aliases": [
+    "Dixie Chicks",
+    "The Chicks",
+    "The Dixie Chicks"
+   ]
+  }
+ },
+ "Jason Isbell": {
+  "mbid": "4c501a41-5f23-41c9-a36a-5b86e894e08d",
+  "score": 100,
+  "matched": "Jason Isbell",
+  "detail": {
+   "name": "Jason Isbell",
+   "country": "US",
+   "type": "Person",
+   "begin": "1979",
+   "aliases": [
+    "Isbell",
+    "Michael Jason Isbell"
+   ]
+  }
+ },
+ "曼托瓦室乐团": null,
+ "SUD": {
+  "mbid": "762d52fd-057d-4081-9957-d2f9f4e154a2",
+  "score": 100,
+  "matched": "SUD",
+  "detail": {
+   "name": "SUD",
+   "country": "PH",
+   "type": "Group",
+   "begin": "2012",
+   "aliases": []
+  }
+ },
+ "PENTAGON": {
+  "mbid": "da9bf052-1a66-4737-be10-9f3987980b19",
+  "score": 100,
+  "matched": "PENTAGON",
+  "detail": {
+   "name": "PENTAGON",
+   "country": "KR",
+   "type": "Group",
+   "begin": "2016",
+   "aliases": [
+    "PENTAGON",
+    "PTG",
+    "Pentagon",
+    "펜타곤"
+   ]
+  }
+ },
+ "5 Seconds of Summer": {
+  "mbid": "830e5c4e-6b7d-431d-86ab-00c751281dc5",
+  "score": 100,
+  "matched": "5 Seconds of Summer",
+  "detail": {
+   "name": "5 Seconds of Summer",
+   "country": "AU",
+   "type": "Group",
+   "begin": "2011",
+   "aliases": [
+    "5SOS"
+   ]
+  }
+ },
+ "Khalid": {
+  "mbid": "28737730-ec70-4da5-89c5-77ac13c5c34d",
+  "score": 100,
+  "matched": "Khalid",
+  "detail": {
+   "name": "Khalid",
+   "country": "US",
+   "type": "Person",
+   "begin": "1998",
+   "aliases": [
+    "Khalid Donnel Robinson",
+    "khalid"
+   ]
+  }
+ },
+ "Orezi": {
+  "mbid": "05125233-3305-413c-b0c8-107845d4e404",
+  "score": 100,
+  "matched": "Orezi",
+  "detail": {
+   "name": "Orezi",
+   "country": "NG",
+   "type": "Person",
+   "begin": "1986",
+   "aliases": []
+  }
+ },
+ "IV OF SPADES": {
+  "mbid": "9e86ab96-b0d9-4ede-8baf-cce5cb2e1d5d",
+  "score": 100,
+  "matched": "IV of Spades",
+  "detail": {
+   "name": "IV of Spades",
+   "country": "PH",
+   "type": "Group",
+   "begin": "2014",
+   "aliases": []
+  }
+ },
+ "Cesare Cremonini": null,
+ "Gabriel & Dresden": null,
+ "Above & Beyond": null,
+ "Fatboy Slim": null,
+ "Natalie Imbruglia": null
+}

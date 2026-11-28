@@ -25,3 +25,6 @@ collector/.tcb_token.json
 
 # 本机翻译缓存（不入库）
 collector/out/.zh_cache.json
+
+# 采集器内部 playbook（永不入库公开仓库）
+collector/automation_playbook.md

@@ -27,6 +27,7 @@ articles 表没有 source_url 唯一索引，因此先拉云端现有 source_url
   python cloud_writer.py --dry-run            # 只统计不写入
 """
 
+from datetime import datetime
 import argparse
 import glob
 import json
@@ -213,7 +214,7 @@ def log(msg):
     print("[写库] " + msg, flush=True)
 
 
-def _req(method, path, body=None, extra_headers=None, retries=0):
+def _req(method, path, body=None, extra_headers=None):
     url = REST + path
     data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
     hd = {
@@ -224,27 +225,16 @@ def _req(method, path, body=None, extra_headers=None, retries=0):
     }
     if extra_headers:
         hd.update(extra_headers)
-    # GET 幂等，可安全重试：网关 5xx / 429 / 超时 / 网络抖动都先退避再试，
-    # 避免一次瞬时故障就把整轮写库打挂（2026-11-21 补，之前连挂多轮的主因）。
-    attempt = 0
-    while True:
-        attempt += 1
-        req = urllib.request.Request(url, data=data, headers=hd, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                raw = r.read().decode("utf-8", "ignore")
-                return r.status, (json.loads(raw) if raw.strip() else [])
-        except urllib.error.HTTPError as e:
-            raw = e.read().decode("utf-8", "ignore")
-            if attempt <= retries and (e.code >= 500 or e.code == 429):
-                time.sleep(3 * attempt)
-                continue
-            return e.code, raw[:400]
-        except Exception as e:
-            if attempt <= retries:
-                time.sleep(3 * attempt)
-                continue
-            return 0, str(e)[:200]
+    req = urllib.request.Request(url, data=data, headers=hd, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            raw = r.read().decode("utf-8", "ignore")
+            return r.status, (json.loads(raw) if raw.strip() else [])
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", "ignore")
+        return e.code, raw[:400]
+    except Exception as e:
+        return 0, str(e)[:200]
 
 
 def norm_title(t):
@@ -265,113 +255,139 @@ def norm_url(u):
         keep = [kv for kv in m.group(2).split("&")
                 if kv.split("=", 1)[0].lower() in ("__biz", "mid", "idx", "sn")]
         return "https://mp.weixin.qq.com/s" + ("?" + "&".join(keep) if keep else "")
+    # YouTube 视频唯一标识在 v 参数里（watch?v=xxx）；剥掉会让所有视频塌成同一键，
+    # 和公众号同理。保留 v，去掉 t/list/si 等噪声参数。
+    m2 = re.match(r"^(https?://(?:www\.)?youtube\.com/watch)\?(.+)$", u, re.I)
+    if m2:
+        v = next((kv for kv in m2.group(2).split("&")
+                  if kv.split("=", 1)[0].lower() == "v" and len(kv.split("=", 1)[-1]) >= 8), None)
+        if v:
+            return "https://www.youtube.com/watch?" + v
     return re.sub(r"^http://", "https://", u.split("?")[0], flags=re.I).rstrip("/").lower()
 
 
 def fetch_existing():
-    """拉云端现有 source_url 与 title（最多 8000 条，足够覆盖去重窗口）。
-
-    分页拉取（每页 1000 条）+ 每页带重试：表越长单次大请求越容易超时，
-    一次失败就整轮中止是之前间歇性失败的主因。任一页重试后仍失败才中止，
-    保证去重数据完整——宁可这轮不写，也不带着残缺的去重表硬写出重复数据。
-    """
-    rows_all = []
-    page = 1000
-    offset = 0
-    while len(rows_all) < 8000:
-        status, data = _req(
-            "GET",
-            "/articles?select=source_url,title&order=id.desc&limit=%d&offset=%d"
-            % (page, offset),
-            retries=3)
-        if status != 200 or not isinstance(data, list):
-            log("警告：读取现有数据失败（HTTP %s），去重将不可靠，已中止" % status)
-            return None
-        rows_all.extend(data)
-        if len(data) < page:
-            break
-        offset += page
-    urls = {norm_url(r.get("source_url"))
-            for r in rows_all if r.get("source_url")}
-    titles = {norm_title(r.get("title")) for r in rows_all if r.get("title")}
-    log("云端现有 %d 条，source_url %d 个" % (len(rows_all), len(urls)))
-    return urls, titles
-
-
-# ── 本地去重索引（2026-11-21 补，省云数据库读取额度）──
-# 原来每轮写库前都全表回读去重，快采 5 分钟一轮，一天就是十几万行读取，
-# 额度主要烧在这里。改法：已入库的 url/标题清单存进仓库文件
-# collector/out/state/dedupe_index.json（全量工作流的心跳提交会带上它），
-# 每轮只回读云端最近 N 条补上索引之后的新增；索引过期（默认 20 小时）
-# 才全量回读一次重建。读不到近端数据时仍安全中止，绝不带着残缺清单硬写。
-INDEX_PATH = os.path.join(OUT_DIR, "state", "dedupe_index.json")
-
-
-def load_index():
-    """读本地去重索引，返回 (urls, titles, built_at)；无文件/损坏返回 None。"""
-    try:
-        with open(INDEX_PATH, "r", encoding="utf-8") as f:
-            d = json.load(f)
-        urls = {u for u in d.get("urls") or [] if u}
-        titles = {t for t in d.get("titles") or [] if t}
-        built_at = float(d.get("built_at") or 0)
-        if not urls and not titles:
-            return None
-        return urls, titles, built_at
-    except Exception:
-        return None
-
-
-def save_index(urls, titles):
-    try:
-        os.makedirs(os.path.dirname(INDEX_PATH), exist_ok=True)
-        with open(INDEX_PATH, "w", encoding="utf-8") as f:
-            json.dump({"built_at": time.time(),
-                       "urls": sorted(urls), "titles": sorted(titles)},
-                      f, ensure_ascii=False)
-        log("去重索引已更新：%d 个链接 / %d 个标题" % (len(urls), len(titles)))
-    except Exception as e:
-        log("去重索引保存失败（不影响本轮写库）：%s" % str(e)[:80])
-
-
-def fetch_recent(limit):
-    """只拉云端最近 limit 条（按 id 倒序），覆盖索引建成之后的新增。"""
-    status, data = _req(
-        "GET",
-        "/articles?select=source_url,title&order=id.desc&limit=%d" % limit,
-        retries=3)
+    """拉云端现有 source_url 与 title（最多 8000 条，足够覆盖去重窗口）。"""
+    status, data = _req("GET", "/articles?select=source_url,title&order=id.desc&limit=8000")
     if status != 200 or not isinstance(data, list):
-        log("警告：读取近端数据失败（HTTP %s），去重将不可靠，已中止" % status)
+        log("警告：读取现有数据失败（HTTP %s），去重将不可靠，已中止" % status)
         return None
     urls = {norm_url(r.get("source_url"))
             for r in data if r.get("source_url")}
     titles = {norm_title(r.get("title")) for r in data if r.get("title")}
+    log("云端现有 %d 条，source_url %d 个" % (len(data), len(urls)))
     return urls, titles
 
 
-def load_existing(recent_limit=300, max_age_hours=20.0, use_index=True,
-                  persist_index=True):
-    """组装去重清单：本地索引 + 云端近端回读；无索引或索引过期才全量回读。"""
-    idx = load_index() if use_index else None
-    if idx is not None:
-        urls, titles, built_at = idx
-        age_h = (time.time() - built_at) / 3600.0
-        if age_h <= max_age_hours:
-            recent = fetch_recent(recent_limit)
-            if recent is None:
-                return None
-            ru, rt = recent
-            urls |= ru
-            titles |= rt
-            log("去重：本地索引（%.1f 小时前）+ 云端近端 %d 条" % (age_h, len(ru)))
-            return urls, titles
-        log("去重索引已 %.1f 小时，全量回读重建" % age_h)
-    full = fetch_existing()
-    if full is None:
-        return None
-    if use_index and persist_index:
-        save_index(full[0], full[1])
-    return full
+# ---------------------------------------------------------------------------
+# 本地库出口（2026-11-23，云服务资源点耗尽后的唯一写路径）
+# ---------------------------------------------------------------------------
+# 背景：云库返回 DATABASE_RESOURCE_ISOLATED，读也读不了、写也写不了。
+# 与其等 12/19 恢复，不如让采集结果直接落在本机——小程序的读路径早已改成
+# 「包内快照优先」（1.9.9），所以只要把新稿并进 data/snapshot.js 再发一次体验版，
+# 效果和以前完全一样，且不花任何云资源点。
+#
+# 结构：本地库 = 最新云端备份 dump.json（基线）+ 备份/local-store/articles.json（增量）。
+# 增量只存新采的，不复制基线，体积小、好审。
+LOCAL_DIR = os.path.normpath(os.path.join(HERE, "..", "备份", "local-store"))
+LOCAL_FILE = os.path.join(LOCAL_DIR, "articles.json")
+
+
+def local_baseline():
+    """最近一次云端备份里的 articles（基线）。"""
+    pats = sorted(glob.glob(os.path.normpath(
+        os.path.join(HERE, "..", "备份", "cloud-dump-*", "dump.json"))))
+    if not pats:
+        return []
+    data = load_json(pats[-1])
+    if not isinstance(data, dict):
+        return []
+    rows = data.get("articles") or []
+    return rows if isinstance(rows, list) else []
+
+
+def local_increment():
+    """云端隔离期间新采的稿（增量），按写入顺序排列。"""
+    data = load_json(LOCAL_FILE)
+    if isinstance(data, dict):
+        data = data.get("articles")
+    return data if isinstance(data, list) else []
+
+
+def local_all():
+    """基线 + 增量，按 sort_order 降序（新在前）。"""
+    rows = list(local_baseline()) + list(local_increment())
+    rows.sort(key=lambda r: int(r.get("sort_order") or 0), reverse=True)
+    return rows
+
+
+def fetch_existing_local():
+    """本地去重集合。口径与 fetch_existing 一致，只是数据来自本机。"""
+    rows = local_all()
+    urls = {norm_url(r.get("source_url")) for r in rows if r.get("source_url")}
+    titles = {norm_title(r.get("title")) for r in rows if r.get("title")}
+    log("本地库 %d 条（基线 %d + 增量 %d），source_url %d 个"
+        % (len(rows), len(local_baseline()), len(local_increment()), len(urls)))
+    return urls, titles
+
+
+def write_rows_local(rows, dry_run=False):
+    """写增量库。sort_order 从「基线+增量」的最大值往上加，保证新稿排最前。"""
+    if not rows:
+        return 0, 0
+    base_rows = local_all()
+    base = max([int(r.get("sort_order") or 0) for r in base_rows] + [0])
+    # id 基线：用现有稿的最大 id+1，绝不能用时间戳（会跳出 1xxx 区间，详情页按 id 取不到）。
+    id_base = max([int(r.get("id") or 0) for r in base_rows] + [0])
+    log("本地库当前最大 sort_order=%d / id=%d，本轮待写 %d 条" % (base, id_base, len(rows)))
+
+    payloads = []
+    for i, r in enumerate(rows, 1):
+        payload = {k: v for k, v in r.items() if not k.startswith("_")}
+        payload["sort_order"] = base + i
+        payload["tag"] = payload.get("tag") or ""
+        # 与云端 RLS 口径保持一致，避免本地与线上两种数据形态（以后回迁不用再洗一遍）。
+        payload["featured"] = False
+        payload["title"] = (payload.get("title") or "").strip()[:200]
+        payload["source_url"] = (payload.get("source_url") or "").strip()
+        payload["publish_date"] = clamp_date(payload.get("publish_date"))
+        if payload.get("category") not in VALID_CATEGORIES:
+            payload["category"] = "gossip"
+        # id 必须给且必须连续：小程序按 id 取详情，时间戳 id 会跳出 1xxx 区间导致详情打不开。
+        payload["id"] = id_base + i
+        # created_at = 真实入库时刻，详情页「更新于 X月X日 HH:MM」读它。
+        # 不能拿 publish_date 推「当天中午」：上午 10 点抓到的稿会显示 12:00，
+        # 用户一眼就看出是未来时间（2026-11-28 反馈）。缺省/零点/纯日期一律用当前时刻，
+        # 上游给的任何未来时间也拉回当前时刻。
+        _now = datetime.now()
+        _ca = str(payload.get("created_at") or "").strip()
+        if len(_ca) == 10 and _ca[4] == "-" and _ca[7] == "-":
+            _ca += "T12:00:00"
+        if not _ca or _ca.endswith("T00:00:00") or len(_ca) < 19:
+            _ca = _now.strftime("%Y-%m-%dT%H:%M:%S")
+        try:
+            if datetime.strptime(_ca[:19], "%Y-%m-%dT%H:%M:%S") > _now:
+                _ca = _now.strftime("%Y-%m-%dT%H:%M:%S")
+        except ValueError:
+            _ca = _now.strftime("%Y-%m-%dT%H:%M:%S")
+        payload["created_at"] = _ca
+        payloads.append(payload)
+
+    if dry_run:
+        for r in payloads[:50]:
+            log("  [dry-local] %s | %s | %s"
+                % (r["category"], r["title"][:60], r["source_url"][:60]))
+        return len(payloads), 0
+
+    merged = payloads + local_increment()
+    os.makedirs(LOCAL_DIR, exist_ok=True)
+    with open(LOCAL_FILE, "w", encoding="utf-8") as f:
+        json.dump({"updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                   "count": len(merged), "articles": merged},
+                  f, ensure_ascii=False, indent=1)
+    log("已写本地库：新增 %d 条，增量累计 %d 条 → %s"
+        % (len(payloads), len(merged), LOCAL_FILE))
+    return len(payloads), 0
 
 
 def load_json(path):
@@ -383,8 +399,12 @@ def load_json(path):
 
 
 def latest(pattern):
-    files = sorted(glob.glob(pattern))
-    return files[-1] if files else None
+    # 按修改时间取最新批次：字典序会让 batch_wechat_* 永远压过 batch_2026*，
+    # 导致每小时任务反复把同一批旧微信稿入库（2026-11-26 实测）。
+    files = glob.glob(pattern)
+    if not files:
+        return None
+    return max(files, key=lambda p: (os.path.getmtime(p), p))
 
 
 def today_str():
@@ -525,7 +545,10 @@ def filter_rows(rows, existing, limit=0):
                 r["is_brief"], r["read_minutes"] = nib, nrm
                 log("  [简讯] %s" % r["title"][:40])
         u = norm_url(r["source_url"])
-        if u in urls:
+        # 滚动榜单 URL 是固定的榜单入口，榜首每次易主都会复用同一链接；
+        # 按 URL 去重会把新事件吞掉（2026-11-26 实测 8 条榜首变化只剩 1 条）。
+        # 榜单只按标题去重，标题含具体歌曲与榜单名，重复事件仍会被下面的标题检查挡住。
+        if r.get("_origin") != "chart" and u in urls:
             stats["dup_url"] += 1
             continue
         nt = norm_title(r["title"])
@@ -583,7 +606,7 @@ def filter_rows(rows, existing, limit=0):
 def write_rows(rows, dry_run=False):
     if not rows:
         return 0, 0
-    status, data = _req("GET", "/articles?select=sort_order&order=sort_order.desc&limit=1", retries=2)
+    status, data = _req("GET", "/articles?select=sort_order&order=sort_order.desc&limit=1")
     base = 0
     if status == 200 and isinstance(data, list) and data:
         base = int(data[0].get("sort_order") or 0)
@@ -599,16 +622,13 @@ def write_rows(rows, dry_run=False):
         payload = {k: v for k, v in r.items() if not k.startswith("_")}
         payload["sort_order"] = base + i
         payload["tag"] = payload.get("tag") or ""
-        # 写库前最后一道门：严格对齐 RLS 策略 articles_insert_collector 的 7 条约束。
-        # 大脑 enrich_rows 在 filter_rows 之后改 category，若输出 RLS 不认的类目
-        # （旧版 "indie"），这里兜底纠正，避免整条撞 42501 写不进去（2026-11-21）。
+        # 写库前最后一道门：对齐 RLS articles_insert_collector，防止非法分类/
+        # 未来日期撞 42501（2026-11-21 根治，与 github-deploy 版一致）。
         payload["featured"] = False
         payload["title"] = (payload.get("title") or "").strip()[:200]
         payload["source_url"] = (payload.get("source_url") or "").strip()
         payload["publish_date"] = clamp_date(payload.get("publish_date"))
         if payload.get("category") not in VALID_CATEGORIES:
-            log("  [RLS兜底] 分类 %r 非法 → gossip | %s" %
-                (payload.get("category"), payload["title"][:40]))
             payload["category"] = "gossip"
         status, resp = _req("POST", "/articles", payload)
         if status in (200, 201):
@@ -631,28 +651,23 @@ def main():
     ap.add_argument("--proxy", default=os.environ.get("https_proxy") or os.environ.get("http_proxy"),
                     help="翻译走代理，如 7897；GitHub Actions 直连可留空")
     ap.add_argument("--no-translate", action="store_true", help="跳过翻译，直接写原文")
-    ap.add_argument("--no-llm", action="store_true",
-                    help="关闭云托管大模型增强（降级回机器翻译+关键词分类）")
-    ap.add_argument("--recent-limit", type=int, default=300,
-                    help="用本地索引去重时，回读云端最近多少条补新增（默认 300）")
-    ap.add_argument("--index-max-age", type=float, default=20.0,
-                    help="本地去重索引超过多少小时就全量回读重建（默认 20）")
-    ap.add_argument("--no-index", action="store_true",
-                    help="不用本地去重索引，每轮全量回读（旧行为）")
+    ap.add_argument("--local", action="store_true",
+                    help="写本地库而不是云库（云服务隔离/欠费时用；之后 gen_snapshot.py 会并进小程序包）")
     ap.add_argument("--tcb", action="store_true",
-                    help="写微信云开发（2026-11-25 起主力出口；需要 TCB_SECRET）")
+                    help="写微信云开发（2026-11-25 起的主力出口；需要 TCB_SECRET）")
     args = ap.parse_args()
 
+    # 本地模式不需要写库密钥：整条链路只在本机跑，永不联网入库。
     if args.tcb:
         try:
             import tcb_sink
             if not tcb_sink._secret():
-                log("错误：--tcb 需要 AppSecret。设置 TCB_SECRET 或写 collector/.tcb_secret")
+                log("错误：--tcb 需要 AppSecret。设置环境变量 TCB_SECRET，或写入 采集器/.tcb_secret")
                 return 2
         except Exception as e:
             log("错误：云开发写入模块不可用（%s）" % str(e)[:120])
             return 2
-    elif not KEY:
+    elif not args.local and not KEY:
         log("错误：缺少写入密钥。请设置环境变量 WB_KEY，或写入 采集器/.wb_key")
         return 2
 
@@ -674,11 +689,10 @@ def main():
         except Exception as e:
             log("读云端去重集失败（%s），中止" % str(e)[:120])
             return 2
+    elif args.local:
+        existing = fetch_existing_local()
     else:
-        existing = load_existing(recent_limit=args.recent_limit,
-                                 max_age_hours=args.index_max_age,
-                                 use_index=not args.no_index,
-                                 persist_index=not args.dry_run)
+        existing = fetch_existing()
     if existing is None:
         return 2
     kept, stats = filter_rows(rows, existing, args.limit)
@@ -695,30 +709,12 @@ def main():
         kept = [r for r in kept if r.get("region") in want]
         log("地区过滤 %s：%d → %d 条" % ("/".join(sorted(want)), before, len(kept)))
 
-    # ── 云托管大脑：大模型全量增强（中文译名/摘要/分类/音乐相关性）──
-    # 用户 2026-11-20 要求"给云托管长个大脑"。实测 publishableKey 可匿名直连
-    # keyless LLM 端点，便宜模型 glm-5.3-flash 可用。大模型产出中文后无需再机器翻译。
-    # 任何失败自动降级回规则引擎（机器翻译+关键词分类），绝不中断写库。
-    llm_used = False
-    if not args.no_llm and kept and not args.dry_run:
-        try:
-            from llm_brain import enrich_rows
-            st = enrich_rows(kept, log=log)
-            llm_used = not bool(st.get("error"))
-            if st.get("nonmusic"):
-                before = len(kept)
-                kept = [r for r in kept if not r.get("_llm_nonmusic")]
-                log("  大脑剔除非音乐 %d 条（%d → %d）" % (st["nonmusic"], before, len(kept)))
-            # 清掉内部标记，避免写进库字段
-            for r in kept:
-                r.pop("_llm_nonmusic", None)
-                r.pop("_llm_done", None)
-        except Exception as e:
-            log("  大脑模块加载失败，降级规则引擎：%s" % str(e)[:80])
-
-    # 外文稿件补中文：大模型已产出就跳过；否则（--no-llm/大模型失败）走机器翻译兜底。
-    # 翻不出来也不拦，小程序端还有前端 LLM 兜底翻译。
-    if not llm_used and not args.no_translate and kept:
+    # 外文稿件先补中文标题/摘要再入库：读者打开就是中文，不必等前端逐条现翻。
+    # 2026-11-26 改用 translator（内置词典 + 逐条大模型翻译 + 译后纠察）：
+    #   旧 translate_zh.fill_rows 走 Google gtx 被限流、批量超时，导致 GitHub 只能 --no-translate，
+    #   新稿 title_cn 全空（用户截图那批英文标题）。实测大模型端点仍可用、约 1-2s/条。
+    # 翻不出来也不拦：留空即可，不把英文写进 *_cn。
+    if not args.no_translate and kept:
         try:
             from translator import translate_row
             done = 0
@@ -726,24 +722,28 @@ def main():
                 try:
                     done += translate_row(r)
                 except Exception:
-                    pass
+                    pass  # 单条失败不影响整批
             log("逐条翻译完成：补中文 %d 条（词典纠察已启用）" % done)
         except Exception as e:
             log("翻译步骤跳过（%s），入库后由前端兜底" % str(e)[:80])
+        # 2026-11-21 用户报「没翻译」：11-18 有一整批 403 篇入库时翻译步骤静默失败，
+        # title_cn/summary_cn 全空躺在库里，前端只能显示英文原文。这里必须自己报警——
+        # 漏了就补，别等人发现（补齐脚本：python backfill_cn.py --limit 900）。
+        miss = len([r for r in kept if not str(r.get("title_cn") or "").strip()])
+        if kept and miss * 5 >= len(kept):
+            log("!! 中文覆盖不足：%d/%d 条没有 title_cn，跑完请执行 backfill_cn.py 补齐"
+                % (miss, len(kept)))
 
     if args.tcb:
         import tcb_sink
         ok, fail = tcb_sink.write_rows(kept, args.dry_run)
+    elif args.local:
+        ok, fail = write_rows_local(kept, args.dry_run)
     else:
         ok, fail = write_rows(kept, args.dry_run)
     log("=== 完成：成功 %d，失败 %d ===" % (ok, fail))
     if fail:
         return 1
-    # 全部写成功才把本轮新增并进本地索引（filter_rows 已把 kept 的
-    # url/标题加进 existing 集合）。有失败就不更新，宁可下轮多回读一点，
-    # 也不能把没写进去的稿子误记成「已入库」害它永远补不上。
-    if ok and not args.dry_run and not args.no_index:
-        save_index(existing[0], existing[1])
     return 0
 
 
