@@ -91,6 +91,56 @@ NON_MUSIC_PAT = re.compile(
     r"hints? (and )?(answers? )?for today|"
     r"玩家|游戏评分|发售日|抢玩|改区|销量榜)\b", re.I)
 
+# 体育/摔角/赛事类硬拦（2026-11-29 用户投诉：「音乐哪来的 WWE」）。
+# Billboard 等音乐垂媒的 /culture/ 栏目会发 WWE 观赛指南、NFL 比赛前瞻，
+# 靠域名白名单全放了进来。这些与音乐无关，标题点名即拒。
+SPORT_NON_MUSIC_PAT = re.compile(
+    r"\bWWE\b|\bAEW\b|\bUFC\b|\bMMA\b|\bNXT\b|wrestl(?:ing|er|emanias?)|"
+    r"boxing (?:match|fight|card)|title fight|undisputed championship|"
+    r"\bNFL\b\s+(?:game|match|thanksgiving)|"
+    r"\bNBA\b\s+(?:game|match|finals)|"
+    r"\bNHL\b|\bMLB\b|national dog show|dog show|"
+    r"摔角|職業摔角|职业摔角|拳击赛|格斗赛|综合格斗",
+    re.I)
+
+# 观看方式/购票指南类：这类稿子本质是带货软文（"点这里订阅才能看"），
+# 不是音乐资讯。标题命中且通篇没有演出/唱片事实时拒录。
+WATCH_GUIDE_PAT = re.compile(
+    r"where to watch|how to watch|watch live|live online|"
+    r"livestream(?:ing)? (?:guide|free)|stream(?:ing)? (?:it )?(?:free|online)|"
+    r"在线免费观看|免费在线观看|在哪里免费观看|如何在线观看|观看指南|"
+    r"直播观看指南|观看(?:的)?正确方式|哪里(?:可以)?(?:在线)?购买",
+    re.I)
+# 豁免：明确是音乐演出/唱片本体，不是"怎么收看电视"的软文。
+WATCH_GUIDE_EXEMPT_PAT = re.compile(
+    r"concert|演唱会|演唱會|音乐节|音樂節|音乐剧|音乐剧|album|专辑|專輯|"
+    r"vinyl|黑胶|single release|新歌|新专辑|巡演|tour\b|festival lineup",
+    re.I)
+
+# 音乐事件豁免：标题点明是演出/唱片本体时，即便夹在体育赛事或购物栏目里也保留。
+# （U2 在 NFL 中场秀献唱、K-pop 巡演门票开售、音乐纪录片上线，都是音乐资讯。）
+MUSIC_EVENT_EXEMPT_PAT = re.compile(
+    r"concert|演唱会|演唱會|巡演|巡迴|演出|表演|perform|驻场|駐場|residency|"
+    r"音乐节|音樂節|音乐剧|halftime|中场秀|中場秀|"
+    r"live (?:stream|show|set|concert)|现场直播|現場直播|"
+    r"\btour\b|album|专辑|專輯|single|单曲|單曲|唱片|vinyl|黑胶|"
+    r"awards?|颁奖|頒獎|documentary|纪录片|紀錄片|"
+    r"festival lineup|line-?up",
+    re.I)
+
+# 电商促销/订阅折扣：黑五耳机、流媒体订阅、有声书、DAW 插件优惠，
+# 全都不是资讯。只认明确的促销词，不碰 "deal/agreement"（授权协议类产业新闻）。
+DEAL_PAT = re.compile(
+    r"black friday|cyber monday|prime day|"
+    r"promo code|coupon code|discount code|streaming deal|"
+    r"优惠券|促销码|折扣|立减|省\s*\d+\s*%|节省\s*\d+\s*%|低至\s*\d+\s*折|"
+    r"订阅优惠|订阅降价|订阅折扣|会员优惠",
+    re.I)
+# 唱片/演出类促销仍可能是音乐内容（如 Record Store Day 黑五黑胶盘点）。
+DEAL_EXEMPT_PAT = re.compile(
+    r"唱片|黑胶|vinyl|record store day|专辑|專輯|album|concert|演唱会|巡演|音乐节",
+    re.I)
+
 # 舞台/文学类干扰：BroadwayWorld、Slipped Disc 这类站既发音乐剧也发话剧、
 # 书评与文学节，光靠域名放行会混进「莎士比亚戏剧节」「诗人谈书」。
 # 这里点名拦截，标题命中就直接不收（正文里出现不算，避免误杀音乐剧稿件）。
@@ -107,7 +157,13 @@ STAGE_EXEMPT_PAT = re.compile(
     re.I)
 
 # 攻略/游戏/体育栏目的路径，即便来源是音乐媒体也不收。
-NON_MUSIC_URL_PAT = re.compile(r"/(gaming-guides?|game-guides?|wordle|connections|crossword)/", re.I)
+# 攻略/游戏/体育/带货栏目的路径，即便来源是音乐媒体也不收。
+# Billboard 的 /culture/product-recommendations/ 是联盟营销栏目（WWE 观赛指南、
+# 黑五耳机优惠都挂在这里），2026-11-29 加，从 URL 层就挡掉。
+NON_MUSIC_URL_PAT = re.compile(
+    r"/(gaming-guides?|game-guides?|wordle|connections|crossword)/|"
+    r"product-recommendations?/|/(?:deals?|shopping|shop)/|"
+    r"/(?:nfl|nba|nhl|mlb|wwe|ufc)/", re.I)
 
 # 严格模式：云端没有 LLM 审核，靠"必须出现音乐强关键词 或 来自音乐垂媒"来守质量。
 # 只在标题+摘要都看不出音乐相关性、且来源不是音乐媒体时拒绝，避免误杀演出/产业稿。
@@ -586,8 +642,29 @@ def filter_rows(rows, existing, limit=0):
             if NON_MUSIC_PAT.search(r["title"] + " " + (r.get("summary") or "")):
                 stats["non_music"] += 1
                 continue
-            if NON_MUSIC_URL_PAT.search(r["source_url"]):
+            # 音乐事件豁免：演出/唱片/颁奖礼/音乐纪录片本体，下面几道过滤器都放行。
+            _music_event = bool(MUSIC_EVENT_EXEMPT_PAT.search(r["title"]))
+            if not _music_event and NON_MUSIC_URL_PAT.search(r["source_url"]):
                 stats["non_music"] += 1
+                log("  [拒录·栏目] %s" % r["title"][:50])
+                continue
+            # 体育/摔角（WWE、NFL 赛前前瞻、拳赛）——与音乐无关，标题点名即拒。
+            hay2 = r["title"] + " " + (r.get("summary") or "")
+            if not _music_event and SPORT_NON_MUSIC_PAT.search(hay2):
+                stats["non_music"] += 1
+                log("  [拒录·体育] %s" % r["title"][:50])
+                continue
+            # 观看指南类带货文（"在哪里免费观看…直播"）：没有演出/唱片事实就不收。
+            if (not _music_event and WATCH_GUIDE_PAT.search(r["title"])
+                    and not WATCH_GUIDE_EXEMPT_PAT.search(r["title"])):
+                stats["non_music"] += 1
+                log("  [拒录·观看指南] %s" % r["title"][:50])
+                continue
+            # 电商促销（黑五设备/流媒体订阅/有声书优惠）：唱片与演出促销除外。
+            if (DEAL_PAT.search(r["title"])
+                    and not DEAL_EXEMPT_PAT.search(r["title"])):
+                stats["non_music"] += 1
+                log("  [拒录·促销] %s" % r["title"][:50])
                 continue
             # 舞台/文学类：标题点名「莎士比亚/话剧/诗人/书评」就挡，除非同句里有
             # 明确的音乐形式（"音乐剧《莎士比亚》"/"musical at Playhouse"），
