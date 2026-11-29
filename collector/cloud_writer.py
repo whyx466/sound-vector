@@ -695,6 +695,88 @@ def filter_rows(rows, existing, limit=0):
     return kept, stats
 
 
+def attach_article_images(rows, workers=8):
+    """入库即配图（2026-11-29）：写库前并发抓 source_url 原网页 og:image，
+    上传微信云存储后塞进 image 字段——一次写库搞定，无二次写回、无时序差。
+
+    起因：配图原是独立定时任务（art-images.yml 每天仅 2 次、优先长篇、名额 140），
+    新稿入库后要排队且常落空，用户反馈「后面更新的这几个都没自动配图」。
+    实测最近 10 条无图稿原网页 og:image 命中 10/10，所以在入库这一步直接抓。
+
+    取不到原网页图时，用已有头像的歌手兜底（用户点名「热门歌手资讯要有图」）。
+    全程 try/except：抓图/上传/模块任一失败都不影响入库，大不了留空由 art-images.yml 兜底。
+    """
+    if not rows:
+        return 0
+    try:
+        import image_store as IMG
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+    except Exception as e:
+        log("  [配图] image_store 不可用，跳过（%s）" % str(e)[:80])
+        return 0
+
+    # 歌手头像索引（兜底）：只用已有 avatar 的，按名字长度降序避免短名抢先误命中
+    artist_index = []
+    try:
+        import tcb_sink
+        for a in tcb_sink.fetch_all("artists"):
+            av = a.get("avatar")
+            if not av:
+                continue
+            for k in ("name", "alias"):
+                v = str(a.get(k) or "").strip().split(" from ")[0]
+                if len(v) >= 2 and re.fullmatch(r"[\u4e00-\u9fffA-Za-z0-9.&'\- ]+", v):
+                    artist_index.append((v.lower(), av))
+        artist_index.sort(key=lambda x: len(x[0]), reverse=True)
+    except Exception:
+        pass
+
+    def grab(r):
+        """返回 (row, flag, val)：flag='url' 需上传，'fid' 直链，'' 无图。"""
+        url = str(r.get("source_url") or "")
+        try:
+            if url.startswith("http"):
+                page = IMG.fetch_page(url, timeout=12)
+                img = IMG.pick_image(page) if page else ""
+                if img:
+                    return r, "url", img
+        except Exception:
+            pass
+        # 原网页没图 → 标题/摘要里匹配已有头像的歌手
+        if artist_index:
+            blob = " ".join(str(r.get(k) or "") for k in
+                            ("title", "title_cn", "summary", "summary_cn")).lower()
+            for needle, fid in artist_index:
+                if needle in blob:
+                    return r, "fid", fid
+        return r, "", ""
+
+    found = []
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = [ex.submit(grab, r) for r in rows]
+        for fu in as_completed(futs):
+            try:
+                found.append(fu.result())
+            except Exception:
+                pass
+
+    cache, ok = {}, 0
+    for r, flag, val in found:
+        try:
+            if flag == "fid":
+                r["image"] = val
+                ok += 1
+            elif flag == "url":
+                fid = IMG.upload_image(val, "articles", cache=cache, min_w=260, min_h=170)
+                if fid:
+                    r["image"] = fid
+                    ok += 1
+        except Exception:
+            pass
+    log("  [配图] 入库即配图 %d/%d 条（原网页 og:image + 歌手头像兜底）" % (ok, len(rows)))
+    return ok
+
+
 def write_rows(rows, dry_run=False):
     if not rows:
         return 0, 0
@@ -747,6 +829,8 @@ def main():
                     help="写本地库而不是云库（云服务隔离/欠费时用；之后 gen_snapshot.py 会并进小程序包）")
     ap.add_argument("--tcb", action="store_true",
                     help="写微信云开发（2026-11-25 起的主力出口；需要 TCB_SECRET）")
+    ap.add_argument("--no-image", action="store_true",
+                    help="关闭入库即配图（默认开启：抓原网页 og:image 写进 image 字段）")
     args = ap.parse_args()
 
     # 本地模式不需要写库密钥：整条链路只在本机跑，永不联网入库。
@@ -828,6 +912,13 @@ def main():
 
     if args.tcb:
         import tcb_sink
+        # 入库即配图（2026-11-29）：写库前抓原网页 og:image，塞进 image 一次写入。
+        # 全程 try/except 在 attach_article_images 内部兜住，抓不到也不影响正文入库。
+        if kept and not args.dry_run and not args.no_image:
+            try:
+                attach_article_images(kept)
+            except Exception as e:
+                log("  [配图] 整体跳过（%s），不影响入库" % str(e)[:100])
         ok, fail = tcb_sink.write_rows(kept, args.dry_run)
     elif args.local:
         ok, fail = write_rows_local(kept, args.dry_run)
