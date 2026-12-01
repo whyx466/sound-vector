@@ -27,7 +27,43 @@ articles 表没有 source_url 唯一索引，因此先拉云端现有 source_url
   python cloud_writer.py --dry-run            # 只统计不写入
 """
 
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
+import re
+
+# created_at 一律写显式北京时间。GitHub runner 在 UTC 区，datetime.now() 会写 UTC
+# 却不带标记，前端 new Date() 按本地(北京)解析就差 8 小时（2026-12-01 用户反馈）。
+# 规则：缺省/纯日期/零点 → 当前北京时间；naive 串按 UTC 解释后 +8；带时区串转北京；
+# 未来时间 → 拉回当前。输出一律 "%Y-%m-%dT%H:%M:%S+08:00"。
+def _normalize_created_at(raw):
+    _BJ = timezone(timedelta(hours=8))
+    _now_bj = datetime.now(_BJ)
+    _fmt = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S+08:00")
+    s = str(raw or "").strip()
+    if len(s) == 10 and s[4] == "-" and s[7] == "-":
+        s += "T12:00:00"
+    if not s or s.endswith("T00:00:00") or len(s) < 19:
+        return _fmt(_now_bj)
+    core = s[:19]
+    try:
+        dt = datetime.strptime(core, "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return _fmt(_now_bj)
+    m = re.search(r"(Z|[+-][0-9]{2}:?[0-9]{2})$", s)
+    if m:
+        z = m.group(1)
+        if z == "Z":
+            dt = dt.replace(tzinfo=timezone.utc).astimezone(_BJ).replace(tzinfo=None)
+        else:
+            sign = 1 if z[0] == "+" else -1
+            digits = z[1:].replace(":", "")
+            off = timezone(sign * timedelta(hours=int(digits[:2]), minutes=int(digits[2:4])))
+            dt = dt.replace(tzinfo=off).astimezone(_BJ).replace(tzinfo=None)
+    else:
+        dt = dt.replace(tzinfo=timezone.utc).astimezone(_BJ).replace(tzinfo=None)
+    if dt > _now_bj.replace(tzinfo=None):
+        return _fmt(_now_bj)
+    return _fmt(dt.replace(tzinfo=None))
+
 import argparse
 import glob
 import json
@@ -428,18 +464,8 @@ def write_rows_local(rows, dry_run=False):
         # 不能拿 publish_date 推「当天中午」：上午 10 点抓到的稿会显示 12:00，
         # 用户一眼就看出是未来时间（2026-11-28 反馈）。缺省/零点/纯日期一律用当前时刻，
         # 上游给的任何未来时间也拉回当前时刻。
-        _now = datetime.now()
-        _ca = str(payload.get("created_at") or "").strip()
-        if len(_ca) == 10 and _ca[4] == "-" and _ca[7] == "-":
-            _ca += "T12:00:00"
-        if not _ca or _ca.endswith("T00:00:00") or len(_ca) < 19:
-            _ca = _now.strftime("%Y-%m-%dT%H:%M:%S")
-        try:
-            if datetime.strptime(_ca[:19], "%Y-%m-%dT%H:%M:%S") > _now:
-                _ca = _now.strftime("%Y-%m-%dT%H:%M:%S")
-        except ValueError:
-            _ca = _now.strftime("%Y-%m-%dT%H:%M:%S")
-        payload["created_at"] = _ca
+        # created_at 统一规范化为显式北京时间（见 _normalize_created_at）
+        payload["created_at"] = _normalize_created_at(payload.get("created_at"))
         payloads.append(payload)
 
     if dry_run:
