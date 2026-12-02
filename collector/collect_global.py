@@ -337,7 +337,7 @@ CATEGORY_RULES = [
     (r"音乐科技|music tech|音频技术|科技大会|ai 音乐|ai music|生成式音乐", "industry"),
     (r"古典|交响|管弦|歌剧|concerthall|symphon|orchestra|opera|philharmon|古典音乐|室内乐", "classical"),
     (r"音乐剧|musical theatre|musical theater|west end|broadway|百老汇|伦敦西区", "musical"),
-    (r"k-?pop|韩国|hybe|sm娱乐|jyp|yg娱乐|aespa|blackpink|bts|seventeen|newjeans|ive\b|le sserafim|korea", "kpop"),
+    (r"k-?pop|韩国|hybe|sm娱乐|jyp|yg娱乐|aespa|blackpink|\bbts\b|seventeen|newjeans|\bive\b|le sserafim|korea", "kpop"),
     # 东南亚本地语种（泰/越/印尼/菲/马来）：此前这些标题一个关键词都匹配不上，
     # 全部掉进兜底的 west（实测 9 条东南亚稿 9 条被判 west）。必须显式判。
     (r"คอนเสิร์ต|คอนเสริต์|เพลง|อัลบั้ม|นักร้อง|ศิลปิน|ดนตรี|"
