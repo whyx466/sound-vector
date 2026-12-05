@@ -22,6 +22,14 @@
   python run_cycle.py            # 跑一轮（云托管 cron 与 /collect 都走这里）
   CYCLE_WECHAT=0 python run_cycle.py   # 跳过公众号通道
   CYCLE_GLOBAL_LIMIT=120 CYCLE_WECHAT_FETCH=140 python run_cycle.py  # 手动大批次
+  KICK_ONLY=1 python run_cycle.py     # 纯调度模式：只踢 GitHub，跳过本地采集
+
+KICK_ONLY（2026-12-03，省 CPU）：
+  云托管容器每 5 分钟跑本地采集（charts/wechat/global/write/tidy），但容器没有
+  TCB_SECRET，cloud_writer 走 WorkBuddy REST 返回 402，采到也写不进——真正入库
+  全靠 gh_kick 触发的 GitHub Actions（有 secret）。所以本地那几步纯属白烧 CPU：
+  免费额度 596.63 核·小时已达 80%。设 KICK_ONLY=1 后每轮只做 gh_kick（<1 秒），
+  采集与写库交给 GitHub Actions，CPU 降到接近零，资讯新鲜度不变。
 """
 import glob
 import json
@@ -152,6 +160,23 @@ def _run():
     except Exception as e:
         summary["gh_kick"] = {"fired": False, "msg": "检查异常 %s" % str(e)[:100]}
         log("GitHub 触发检查异常：%s" % str(e)[:100])
+
+    # 0b. 纯调度模式（2026-12-03 省 CPU）：只踢 GitHub，跳过本地采集/写库。
+    #     容器无 TCB_SECRET，本地采集写不进（REST 402），白烧云托管 CPU；
+    #     真正入库靠 GitHub Actions。设 KICK_ONLY=1 后 CPU 降到接近零。
+    if os.environ.get("KICK_ONLY", "").strip().lower() in ("1", "true", "yes", "on"):
+        summary["ok"] = True
+        summary["mode"] = "kick_only"
+        summary["note"] = "纯调度模式：仅触发 GitHub Actions，本地采集已跳过以节省 CPU"
+        path = os.path.join(OUT_DIR, "last_cycle.json")
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(summary, fh, ensure_ascii=False, indent=2)
+        except Exception as e:
+            log("写 last_cycle.json 失败：%s" % str(e)[:120])
+        write_progress("done", "kick_only 本轮结束", summary["steps"])
+        log("=== kick_only 本轮结束（仅 GitHub 触发）===")
+        return 0
 
     # 1. 榜单监测（Spotify/QQ/网易云/酷狗）
     write_progress("charts", "榜单监测中", summary["steps"])

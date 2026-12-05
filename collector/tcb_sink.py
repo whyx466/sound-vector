@@ -262,6 +262,40 @@ def existing(limit=2000):
     return urls, titles
 
 
+def count(collection):
+    """返回集合总条数。count() 的结果在 pager.Total，不在 data 里（微信 API 怪异行为）。"""
+    r = _call("databasequery", {"env": ENV, "query": 'db.collection("%s").count()' % collection})
+    if r.get("errcode"):
+        raise RuntimeError("count 失败：%s" % json.dumps(r, ensure_ascii=False)[:300])
+    return int((r.get("pager") or {}).get("Total") or 0)
+
+
+def update_by_id(collection, doc_id, data):
+    """按 _id 更新一条。返回 (ok, modified)。data 里只放要改的字段。"""
+    if not data:
+        return True, 0
+    q = 'db.collection("%s").doc("%s").update({data:%s})' % (
+        collection, doc_id, json.dumps(data, ensure_ascii=False))
+    r = _call("databaseupdate", {"env": ENV, "query": q})
+    if r.get("errcode"):
+        return False, json.dumps(r, ensure_ascii=False)[:300]
+    return True, int(r.get("modified") or 0)
+
+
+def fetch_all(collection, order_by="id", page=1000, max_rows=200000):
+    """分页拉全集合。HTTP API 单次 limit 上限 1000。按 order_by desc 分页直到不足一页。"""
+    rows = []
+    skip = 0
+    while skip < max_rows:
+        part = query('db.collection("%s").orderBy("%s","desc").skip(%d).limit(%d).get()'
+                     % (collection, order_by, skip, page))
+        rows.extend(part)
+        if len(part) < page:
+            break
+        skip += page
+    return rows
+
+
 def write_rows(rows, dry_run=False, batch_size=100):
     """把已清洗的行写进云开发 articles。返回 (成功, 失败)。"""
     if not rows:
