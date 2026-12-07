@@ -5,8 +5,10 @@
   articles/<uuid>.jpg   → articles.image
   artists/<uuid>.jpg    → artists.avatar
 
-微信云存储 fileID 可以直接放进小程序 <image src>，不用配 downloadFile 域名。
-上传沿用 collect_shows.py 验证过的三步：uploadfile 签名 → COS multipart → file_id。
+2026-12-07 起云存储欠费冻结，cloud:// 一律视为死链：
+  配 SV_IMG_DIR + SV_IMG_BASE → 图落自托管，返回 https 直链（小程序 downloadFile 域名已加）；
+  没配 → articles 用品牌兜底封面、artists 留空，不再产 cloud://。
+  旧云存储上传链路仅 SV_ALLOW_CLOUD_UPLOAD=1 时保留。
 """
 import json
 import os
@@ -24,6 +26,34 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 _CTX = ssl._create_unverified_context()
 _MAX = 8 * 1024 * 1024
+
+# 云存储欠费冻结后，cloud:// 全是死链。默认不再往云存储上传：
+# - 配了 SV_IMG_DIR + SV_IMG_BASE → 真图落自托管（下方分支）
+# - 没配 → articles 用品牌兜底封面，artists 留空；绝不产 cloud://
+# 只有显式 SV_ALLOW_CLOUD_UPLOAD=1 才恢复旧云存储上传（正常不应再开）。
+FALLBACK_IMAGE = os.environ.get(
+    "SV_FALLBACK_IMAGE", "https://soundvector-must.cloud-ip.cc/img/sv_fallback_cover.jpg"
+).strip()
+_ALLOW_CLOUD = os.environ.get("SV_ALLOW_CLOUD_UPLOAD", "").strip().lower() in ("1", "true", "yes")
+
+
+def cloud_to_selfhost(fid):
+    """cloud:// fileID → 已迁移的自托管 https 直链；查不到返回空串。
+
+    迁移脚本把图按原文件名存进 SV_IMG_DIR，所以文件名命中即视为已迁移。
+    调用方拿到空串时请改用 FALLBACK_IMAGE，绝不要把 cloud:// 直接写进库。
+    """
+    s = str(fid or "").strip()
+    if not s.startswith("cloud://"):
+        return s
+    local_dir = os.environ.get("SV_IMG_DIR", "").strip()
+    base_url = os.environ.get("SV_IMG_BASE", "").strip()
+    if not (local_dir and base_url):
+        return ""
+    name = s.split("?", 1)[0].rsplit("/", 1)[-1]
+    if not name or not os.path.isfile(os.path.join(local_dir, name)):
+        return ""
+    return base_url.rstrip("/") + "/" + name
 
 
 def log(msg):
@@ -99,6 +129,11 @@ def upload_image(url, prefix, cache=None, force=False, min_bytes=900,
         return ""
     if not force and url in cache:
         return cache[url]
+    local_dir = os.environ.get("SV_IMG_DIR", "").strip()
+    base_url = os.environ.get("SV_IMG_BASE", "").strip()
+    if not (local_dir and base_url) and not _ALLOW_CLOUD:
+        # 无自托管目录时绝不上传微信云存储（欠费冻结 = 永久死链）
+        return FALLBACK_IMAGE if prefix == "articles" else ""
     data = fetch_bytes(url)
     if len(data) < min_bytes:
         return ""
@@ -108,6 +143,20 @@ def upload_image(url, prefix, cache=None, force=False, min_bytes=900,
     ext = image_ext(data)
     path = "%s/%s%s" % (prefix, uuid.uuid4().hex[:16], ext)
     mime = {".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg"}[ext]
+
+    # 自托管分支：设了 SV_IMG_DIR + SV_IMG_BASE 就存本地，返回 https 直链。
+    if local_dir and base_url:
+        try:
+            os.makedirs(local_dir, exist_ok=True)
+            fname = uuid.uuid4().hex[:16] + ext
+            with open(os.path.join(local_dir, fname), "wb") as f:
+                f.write(data)
+            url = base_url.rstrip("/") + "/" + fname
+            cache[url] = url
+            return url
+        except Exception as e:
+            log("自托管图片落盘失败 %s" % str(e)[:110])
+            return ""
     try:
         sign = None
         for attempt in range(2):

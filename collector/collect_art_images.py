@@ -44,7 +44,9 @@ def article_candidates(rows, days, limit, artist_index=None):
     cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
     out = []
     for r in rows:
-        if r.get("image"):
+        # 品牌兜底封面视为「待补真图」，后续轮次拿到真图再替换；cloud:// 死链同样要补
+        im = str(r.get("image") or "")
+        if im and im != IMG.FALLBACK_IMAGE and not im.startswith("cloud://"):
             continue
         if str(r.get("verify_status") or "") == "fake":
             continue
@@ -172,6 +174,9 @@ def run_articles(args):
     ok = fail = 0
     for i, (r, img, direct) in enumerate(found, 1):
         fid = direct or IMG.upload_image(img, "articles", cache=cache, min_w=260, min_h=170)
+        if fid:
+            # artists.avatar 仍是 cloud:// 死链时先映射自托管，映射不到换品牌封面
+            fid = IMG.cloud_to_selfhost(fid) or IMG.FALLBACK_IMAGE
         if not fid:
             fail += 1
             continue

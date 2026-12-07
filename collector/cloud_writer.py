@@ -790,6 +790,9 @@ def attach_article_images(rows, workers=8):
     for r, flag, val in found:
         try:
             if flag == "fid":
+                # 歌手头像兜底：artists.avatar 可能还是失效的 cloud:// fileID。
+                # 必须先映射自托管 https，映射不到就换品牌封面，绝不写死链。
+                val = IMG.cloud_to_selfhost(val) or IMG.FALLBACK_IMAGE
                 r["image"] = val
                 ok += 1
             elif flag == "url":

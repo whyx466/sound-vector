@@ -3,8 +3,9 @@
 """演出票务采集：澳门售票网（macauticket.com）与台湾 OPENTIX。
 重点覆盖大湾区港澳台 + 东南亚，抓演出时间、场馆、票价、**海报**。
 
-海报处理：下载原图 → 上传微信云存储 → concerts.poster 存 cloud fileID。
-小程序 <image src="cloud://..."> 可直接渲染，不需要配置 downloadFile 合法域名。
+海报处理（2026-12-07 云存储欠费冻结后）：下载原图 → 自托管 https 直链；
+配 SV_IMG_DIR + SV_IMG_BASE 落盘服务器，没配则用品牌兜底封面，绝不再产 cloud:// 死链。
+旧云存储上传仅 SV_ALLOW_CLOUD_UPLOAD=1 时保留。
 
 用法：
   python collect_shows.py --dry-run          # 只看，不写库不传图
@@ -32,6 +33,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import tcb_sink  # noqa: E402
+try:
+    import image_store as IMG  # noqa: E402
+except Exception:  # 老包可能没带 image_store，降级为只写空串，不产死链
+    IMG = None
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
@@ -238,7 +243,9 @@ def fill_posters(rows, cache, workers=12, tk=None):
             done += 1
             if fid:
                 r["poster"] = fid
-                if not r.get("poster_thumb"):
+                # poster_thumb 若还是旧 cloud:// 死链，必须同步成同一张 https，
+                # 否则列表缩略图仍坏（14:30 实测 283 条就是这么漏的）
+                if not r.get("poster_thumb") or str(r["poster_thumb"]).startswith("cloud://"):
                     r["poster_thumb"] = fid
             if done % 20 == 0:
                 log("  ...海报 %d/%d" % (done, len(jobs)))
@@ -272,12 +279,35 @@ def upload_poster(url, cache, force=False, tk=None):
     if not url:
         return ""
     if not force and url in cache:
-        return cache[url]
+        cached = cache[url]
+        if str(cached).startswith("cloud://"):
+            cache.pop(url, None)  # 旧缓存里的死链不能复用
+        else:
+            return cached
+    local_dir = os.environ.get("SV_IMG_DIR", "").strip()
+    base_url = os.environ.get("SV_IMG_BASE", "").strip()
+    allow_cloud = os.environ.get("SV_ALLOW_CLOUD_UPLOAD", "").strip().lower() in ("1", "true", "yes")
+    if not (local_dir and base_url) and not allow_cloud:
+        # 没配自托管目录时绝不传微信云存储：用品牌兜底封面，保证是可用 https
+        return (IMG.FALLBACK_IMAGE if IMG else "")
     data = fetch(url, timeout=40, tries=2)
     if not data or len(data) < 500:
         log("海报下载失败：%s" % url[:80])
         return ""
     ext = ".webp" if data[:4] == b"RIFF" else (".png" if data[:8].startswith(b"\x89PNG") else ".jpg")
+    if local_dir and base_url:
+        try:
+            os.makedirs(local_dir, exist_ok=True)
+            fname = uuid.uuid4().hex[:16] + ext
+            with open(os.path.join(local_dir, fname), "wb") as f:
+                f.write(data)
+            https_url = base_url.rstrip("/") + "/" + fname
+            cache[url] = https_url
+            log("海报自托管 %d KB → %s" % (len(data) // 1024, fname))
+            return https_url
+        except Exception as e:
+            log("海报自托管落盘失败：%s" % str(e)[:100])
+            return (IMG.FALLBACK_IMAGE if IMG else "")
     path = "shows/%s%s" % (uuid.uuid4().hex[:16], ext)
     try:
         sign = None
