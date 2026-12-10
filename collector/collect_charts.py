@@ -17,7 +17,8 @@
 变化检测（只有这些才产出简讯）
 ------------------------------
 - 榜首易主: 第 1 名换成不同歌曲。
-- 新歌空降: 首次出现就进 Top 5。
+- 新进榜单: 首次出现在我们的快照里就进 Top 5（只有「新歌榜」才写「新歌空降」；
+  热歌榜/巅峰榜/飙升榜里出现的是老歌回榜，绝不能写成新歌）。
 - 大幅跃升: 一次快照内排名上升 >= 15 位（仅 Spotify 有精确历史排名时可算）。
 - 连续登顶里程碑: 同一首歌连续 N 小时占榜首（每 6 小时报一次，不重复）。
 
@@ -270,15 +271,23 @@ def detect_events(cur, prev):
                 "source": name, "source_url": url, "category": "gossip",
             })
 
-        # 2) 新歌空降 Top 5（首轮快照里不存在）
+        # 2) 新进 Top 5（首轮快照里不存在）
+        # 2026-12-09 修正：「首次出现在我们的快照」≠「这是一首新歌」。
+        # 孙燕姿《我不难过》(2003年) 回榜热歌榜被写成「新歌空降」，是错误收录。
+        # 只有榜单名明确含「新歌」才可用「新歌」措辞；其余一律中性表述。
+        is_new_song_chart = "新歌" in name
         old_keys = {song_key(s) for s in old_songs}
         for s in new_songs[:5]:
             if song_key(s) not in old_keys:
+                title = ("%s 新歌空降%s Top 5" % (_fmt_song(s), name)) if is_new_song_chart \
+                        else ("%s 新进%s Top 5" % (_fmt_song(s), name))
+                summary = (("%s最新榜单：%s 新上榜即冲到第 %d 位。" % (name, _fmt_song(s), s["rank"]))
+                           if is_new_song_chart else
+                           ("%s最新榜单：%s 进入前五，位列第 %d 位。" % (name, _fmt_song(s), s["rank"])))
                 events.append({
                     "type": "new_entry", "chart": name, "region": region,
-                    "title": "%s 新歌空降%s Top 5" % (_fmt_song(s), name),
-                    "summary": "%s最新榜单：%s 首次上榜即冲到第 %d 位。"
-                               % (name, _fmt_song(s), s["rank"]),
+                    "title": title,
+                    "summary": summary,
                     "source": name, "source_url": url, "category": "gossip",
                 })
 
