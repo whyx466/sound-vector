@@ -115,12 +115,48 @@ VALID_CATEGORIES = {
     "game", "kpop", "jpop", "cpop", "vocal", "west", "globalpop", "folk",
     "heritage", "guofeng", "electro", "hiphop", "funk", "blues", "rock",
     "classical", "musical", "ost", "industry", "report", "history",
-    "gossip", "greaterchina",
+    "gossip", "greaterchina", "campus", "exam",
 }
 
 # 非音乐内容硬过滤（与自动化任务的内容审核红线一致，脚本层再兜一道）
 # 2026-11-19 补：NME/Soompi 这类"音乐垂媒"现在也发小游戏攻略、剧集预告，
 # 之前靠域名白名单直接放行，导致 Wordle 答案、韩剧预告混进音乐库。
+# 纯游戏稿硬拦（2026-12-10 用户投诉：GTA VI 重大更新稿混进「世界流行」栏）。
+# 旧 NON_MUSIC_PAT 只认 GTA 6 不认罗马数字 GTA VI，且摘要提到《The Album》
+# 会触发音乐豁免。这里改为只看标题、摘要不参与判定，且音乐词优先放行：
+# 标题同时命中游戏主体 + 游戏事件、且没有任何音乐词，才判为纯游戏稿拒收。
+GAME_SUBJECT_PAT = re.compile(
+    r"\bGTA\s*(?:VI|6|5|IV)\b|\bGrand Theft Auto\b|侠盗猎车|"
+    r"\bFortnite\b|\bMinecraft\b|\bRoblox\b|\bCall of Duty\b|\bCOD\b|"
+    r"\bValorant\b|\bLeague of Legends\b|\bApex Legends\b|\bElden Ring\b|"
+    r"\bPlayStation\b|\bXbox\b|\bNintendo\b|\bSwitch\b|"
+    r"\bSteam\b|\bEpic Games\b|\bBlizzard\b|\bRiot\b(?!\s*Games)|"
+    r"游戏(?:更新|补丁|发售|上线|版本|赛季|攻略|实机|测评|预告|彩蛋)",
+    re.I)
+GAME_EVENT_PAT = re.compile(
+    r"atualiza|actualiza|update|patch|补丁|更新|新版本|版本更新|"
+    r"上线|发售|发售日|release|launch|\bDLC\b|season\s?\d|赛季|"
+    r"修复|bug|漏洞|攻略|通关|彩蛋|玩法|地图|角色|"
+    r"gameplay|trailer|预告|实机|测评|评分|"
+    r"veja o que muda|看看有哪些变化|重大变化",
+    re.I)
+# 标题里只要出现这些，就是真音乐稿（原声带派对、虚拟乐队出道、GTA 电台音乐），放行。
+GAME_MUSIC_PAT = re.compile(
+    r"soundtrack|原声|配乐|\bost\b|album|专辑|專輯|\bsongs?\b|歌曲|新歌|single|"
+    r"music|音乐|音樂|concert|演唱会|演唱會|巡演|\btour\b|festival|"
+    r"\bband\b|乐队|樂團|singer|歌手|rapper|composer|作曲|"
+    r"virtual (?:band|idol|group)|grupo virtual|虚拟(?:乐队|偶像|歌手)|"
+    r"release party|试听|试听会|debut|出道|\bMV\b|music video|"
+    r"songwriter|\bcharts?\b|榜单",
+    re.I)
+
+
+def is_pure_game(title):
+    t = title or ""
+    return bool(GAME_SUBJECT_PAT.search(t) and GAME_EVENT_PAT.search(t)
+                and not GAME_MUSIC_PAT.search(t))
+
+
 NON_MUSIC_PAT = re.compile(
     r"\b(GTA\s?6|game ?play|gaming|playstation|xbox|nintendo|esports?|"
     r"wordle|quordle|connections answers|strands hints|nyt games|crossword|"
@@ -667,6 +703,10 @@ def filter_rows(rows, existing, limit=0):
         if r.get("_origin") != "chart":
             if NON_MUSIC_PAT.search(r["title"] + " " + (r.get("summary") or "")):
                 stats["non_music"] += 1
+                continue
+            if is_pure_game(r["title"]):
+                stats["non_music"] += 1
+                log("  [拒录·纯游戏] %s" % r["title"][:50])
                 continue
             # 音乐事件豁免：演出/唱片/颁奖礼/音乐纪录片本体，下面几道过滤器都放行。
             _music_event = bool(MUSIC_EVENT_EXEMPT_PAT.search(r["title"]))
